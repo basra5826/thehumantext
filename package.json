@@ -9,6 +9,8 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@convex-dev/better-auth": "^0.13.1",
+    "better-auth": "1.7.30",
     "convex": "^1.51.2",
     "next": "16.5.1",
     "react": "19.3.1",
