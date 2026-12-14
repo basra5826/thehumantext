@@ -5,6 +5,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
+import { Billing } from "./Billing";
 
 type Lang = "en" | "ar";
 
@@ -218,6 +219,8 @@ export default function Home() {
               )}
             </div>
           </div>
+
+          {user && <Billing lang={lang} plan={account?.plan ?? "free"} />}
 
           <div style={{ display: "flex", gap: 8, marginTop: 30 }}>
             <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={t.enterCode} style={box} />

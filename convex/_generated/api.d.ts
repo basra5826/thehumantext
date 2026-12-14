@@ -14,6 +14,8 @@ import type * as auth from "../auth.js";
 import type * as http from "../http.js";
 import type * as humanize from "../humanize.js";
 import type * as settings from "../settings.js";
+import type * as stripe from "../stripe.js";
+import type * as stripeDb from "../stripeDb.js";
 
 import type {
   ApiFromModules,
@@ -28,6 +30,8 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   humanize: typeof humanize;
   settings: typeof settings;
+  stripe: typeof stripe;
+  stripeDb: typeof stripeDb;
 }>;
 
 /**

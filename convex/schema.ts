@@ -2,7 +2,6 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 export default defineSchema({
-  // One row per logged-in user: their word balance and status
   accounts: defineTable({
     userId: v.string(),
     email: v.optional(v.string()),
@@ -11,9 +10,14 @@ export default defineSchema({
     role: v.union(v.literal("user"), v.literal("admin")),
     banned: v.boolean(),
     createdAt: v.number(),
-  }).index("by_userId", ["userId"]),
+    stripeCustomerId: v.optional(v.string()),
+    subscriptionId: v.optional(v.string()),
+    subscriptionStatus: v.optional(v.string()),
+    hadTrial: v.optional(v.boolean()),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_stripeCustomerId", ["stripeCustomerId"]),
 
-  // Visitors who are not logged in (tracked by cookie + IP, both hashed)
   guests: defineTable({
     guestKey: v.string(),
     ipHash: v.string(),
@@ -23,7 +27,6 @@ export default defineSchema({
     .index("by_guestKey", ["guestKey"])
     .index("by_ipHash", ["ipHash"]),
 
-  // Promo codes you create in the admin panel
   codes: defineTable({
     code: v.string(),
     bonusWords: v.number(),
@@ -35,7 +38,6 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_code", ["code"]),
 
-  // Who used which code (one use per account per code)
   codeRedemptions: defineTable({
     codeId: v.id("codes"),
     userId: v.string(),
@@ -44,7 +46,6 @@ export default defineSchema({
     .index("by_code_and_user", ["codeId", "userId"])
     .index("by_userId", ["userId"]),
 
-  // Every tool use: word counts and AI tokens only, never the user's text
   usageLog: defineTable({
     userId: v.optional(v.string()),
     guestKey: v.optional(v.string()),
@@ -57,7 +58,6 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_createdAt", ["createdAt"]),
 
-  // Site settings you can change from the admin panel (one row)
   settings: defineTable({
     guestWords: v.number(),
     signupBonusWords: v.number(),
@@ -67,4 +67,10 @@ export default defineSchema({
     citeEnabled: v.boolean(),
     dailySpendCapCents: v.number(),
   }),
+
+  // Stripe events already handled (so a payment is never counted twice)
+  stripeEvents: defineTable({
+    eventId: v.string(),
+    createdAt: v.number(),
+  }).index("by_eventId", ["eventId"]),
 });
