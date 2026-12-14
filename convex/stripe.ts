@@ -111,7 +111,11 @@ export const fulfill = internalAction({
       }
       case "invoice.paid": {
         const inv = event.data.object as Stripe.Invoice;
-        if (inv.billing_reason === "subscription_cycle" && typeof inv.customer === "string") {
+        if (
+          (inv.billing_reason === "subscription_cycle" || inv.billing_reason === "subscription_update") &&
+          inv.amount_paid > 0 &&
+          typeof inv.customer === "string"
+        ) {
           await ctx.runMutation(internal.stripeDb.renewPro, { customerId: inv.customer });
         }
         break;
@@ -130,6 +134,32 @@ export const fulfill = internalAction({
     }
 
     await ctx.runMutation(internal.stripeDb.markProcessed, { eventId: event.id });
+    return true;
+  },
+});
+
+// Trial users: end the trial now, charge $9.99, get 20,000 words right away
+export const upgradeNow = action({
+  args: {},
+  handler: async (ctx): Promise<boolean> => {
+    const info = await ctx.runQuery(internal.stripeDb.myBillingInfo, {});
+    if (!info) throw new ConvexError("Please log in first");
+    if (info.plan !== "trial" || !info.subscriptionId) {
+      throw new ConvexError("Upgrade is only available during the trial");
+    }
+    try {
+      await stripe().subscriptions.update(info.subscriptionId, {
+        trial_end: "now",
+        proration_behavior: "none",
+        payment_behavior: "error_if_incomplete",
+      });
+    } catch (e) {
+      console.error("upgradeNow failed:", e instanceof Error ? e.message : e);
+      throw new ConvexError("Payment failed. Please update your card in Manage subscription.");
+    }
+    if (info.stripeCustomerId) {
+      await ctx.runMutation(internal.stripeDb.renewPro, { customerId: info.stripeCustomerId });
+    }
     return true;
   },
 });

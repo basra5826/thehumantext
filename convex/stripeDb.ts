@@ -25,6 +25,7 @@ export const myBillingInfo = internalQuery({
       userId: acc.userId,
       email: acc.email ?? user.email ?? null,
       stripeCustomerId: acc.stripeCustomerId ?? null,
+      subscriptionId: acc.subscriptionId ?? null,
       plan: acc.plan,
       banned: acc.banned,
       hadTrial: acc.hadTrial ?? false,
