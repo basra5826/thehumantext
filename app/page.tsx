@@ -71,6 +71,7 @@ export default function Home() {
   const [output, setOutput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [guestLeft, setGuestLeft] = useState<number | null>(null);
 
   const t = T[lang];
 
@@ -87,7 +88,9 @@ export default function Home() {
   }
 
   function errMsg(e: unknown) {
-    return e instanceof ConvexError ? String(e.data) : t.error;
+    if (e instanceof ConvexError) return String(e.data);
+    if (e instanceof Error && e.message) return e.message;
+    return t.error;
   }
 
   const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
@@ -97,8 +100,21 @@ export default function Home() {
     setOutput("");
     setBusy(true);
     try {
-      const res = await humanize({ text, style: lang === "ar" ? "arabic" : style });
-      setOutput(res.result);
+      const chosen = lang === "ar" ? "arabic" : style;
+      if (user) {
+        const res = await humanize({ text, style: chosen });
+        setOutput(res.result);
+      } else {
+        const r = await fetch("/api/guest-humanize", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text, style: chosen }),
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error);
+        setOutput(data.result);
+        setGuestLeft(data.remaining);
+      }
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -141,10 +157,12 @@ export default function Home() {
         </button>
       )}
 
-      {user && (
+      {user !== undefined && (
         <div>
           <p>
-            ✅ {user.email} · {t.wordsLeft}: <b>{account ? account.wordsLeft : "…"}</b>
+            {user
+              ? <>✅ {user.email} · {t.wordsLeft}: <b>{account ? account.wordsLeft : "…"}</b></>
+              : <>{t.wordsLeft}: <b>{guestLeft ?? 60}</b></>}
           </p>
 
           {lang === "en" && (
@@ -207,9 +225,9 @@ export default function Home() {
           </div>
           {codeMsg && <p>{codeMsg}</p>}
 
-          <button onClick={() => authClient.signOut()} style={{ ...box, marginTop: 20, background: "#fff" }}>
+          {user && <button onClick={() => authClient.signOut()} style={{ ...box, marginTop: 20, background: "#fff" }}>
             {t.signOut}
-          </button>
+          </button>}
         </div>
       )}
     </main>
