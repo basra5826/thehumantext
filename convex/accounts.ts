@@ -1,38 +1,38 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query, internalMutation } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import type { QueryCtx, MutationCtx } from "./_generated/server";
 import { authComponent } from "./auth";
 
-// Returns the logged-in user's ID, or null if not logged in
-async function getUserId(ctx: QueryCtx | MutationCtx): Promise<string | null> {
+async function getAuthUser(ctx: QueryCtx | MutationCtx) {
   try {
-    const user = await authComponent.getAuthUser(ctx);
-    return user ? String(user._id) : null;
+    return await authComponent.getAuthUser(ctx);
   } catch {
     return null;
   }
 }
 
-// Create the account on first login (runs on the server only)
 export const ensureAccount = mutation({
   args: {},
   handler: async (ctx) => {
-    const userId = await getUserId(ctx);
-    if (!userId) throw new ConvexError("Not logged in");
+    const user = await getAuthUser(ctx);
+    if (!user) throw new ConvexError("Not logged in");
+    const userId = String(user._id);
 
     const existing = await ctx.db
       .query("accounts")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
-    if (existing) return;
+    if (existing) {
+      if (!existing.email && user.email) await ctx.db.patch(existing._id, { email: user.email });
+      return;
+    }
 
     const settings = await ctx.db.query("settings").first();
-    const startWords = settings
-      ? settings.guestWords + settings.signupBonusWords
-      : 150;
+    const startWords = settings ? settings.guestWords + settings.signupBonusWords : 150;
 
     await ctx.db.insert("accounts", {
       userId,
+      email: user.email ?? undefined,
       wordsLeft: startWords,
       plan: "free",
       role: "user",
@@ -42,28 +42,26 @@ export const ensureAccount = mutation({
   },
 });
 
-// The logged-in user's balance (only their own, never anyone else's)
 export const myAccount = query({
   args: {},
   handler: async (ctx) => {
-    const userId = await getUserId(ctx);
-    if (!userId) return null;
+    const user = await getAuthUser(ctx);
+    if (!user) return null;
     const account = await ctx.db
       .query("accounts")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .withIndex("by_userId", (q) => q.eq("userId", String(user._id)))
       .unique();
     if (!account) return null;
     return { wordsLeft: account.wordsLeft, plan: account.plan };
   },
 });
 
-// Redeem a promo code. Convex runs this as one locked step,
-// so a code can't be used twice, even with fast double-clicks.
 export const redeemCode = mutation({
   args: { code: v.string() },
   handler: async (ctx, { code }) => {
-    const userId = await getUserId(ctx);
-    if (!userId) throw new ConvexError("Please log in to use a code");
+    const user = await getAuthUser(ctx);
+    if (!user) throw new ConvexError("Please log in to use a code");
+    const userId = String(user._id);
 
     const clean = code.trim().toUpperCase();
     if (clean.length < 3 || clean.length > 32 || !/^[A-Z0-9_-]+$/.test(clean)) {
@@ -80,64 +78,19 @@ export const redeemCode = mutation({
       .query("codes")
       .withIndex("by_code", (q) => q.eq("code", clean))
       .unique();
-
-    // Same message for every failure, so nobody can guess which codes exist
-    if (
-      !promo ||
-      !promo.active ||
-      promo.expiresAt < Date.now() ||
-      promo.uses >= promo.maxUses
-    ) {
+    if (!promo || !promo.active || promo.expiresAt < Date.now() || promo.uses >= promo.maxUses) {
       throw new ConvexError("Invalid or expired code");
     }
 
     const already = await ctx.db
       .query("codeRedemptions")
-      .withIndex("by_code_and_user", (q) =>
-        q.eq("codeId", promo._id).eq("userId", userId)
-      )
+      .withIndex("by_code_and_user", (q) => q.eq("codeId", promo._id).eq("userId", userId))
       .unique();
     if (already) throw new ConvexError("You already used this code");
 
-    await ctx.db.insert("codeRedemptions", {
-      codeId: promo._id,
-      userId,
-      redeemedAt: Date.now(),
-    });
+    await ctx.db.insert("codeRedemptions", { codeId: promo._id, userId, redeemedAt: Date.now() });
     await ctx.db.patch(promo._id, { uses: promo.uses + 1 });
-    await ctx.db.patch(account._id, {
-      wordsLeft: account.wordsLeft + promo.bonusWords,
-    });
-
+    await ctx.db.patch(account._id, { wordsLeft: account.wordsLeft + promo.bonusWords });
     return { added: promo.bonusWords };
-  },
-});
-
-// Admin-only for now: create a code from the terminal.
-// (Later the admin panel will do this.)
-export const createCode = internalMutation({
-  args: {
-    code: v.string(),
-    bonusWords: v.number(),
-    days: v.number(),
-    maxUses: v.number(),
-  },
-  handler: async (ctx, { code, bonusWords, days, maxUses }) => {
-    const clean = code.trim().toUpperCase();
-    const exists = await ctx.db
-      .query("codes")
-      .withIndex("by_code", (q) => q.eq("code", clean))
-      .unique();
-    if (exists) return "Code already exists";
-    await ctx.db.insert("codes", {
-      code: clean,
-      bonusWords,
-      expiresAt: Date.now() + days * 24 * 60 * 60 * 1000,
-      maxUses,
-      uses: 0,
-      active: true,
-      createdAt: Date.now(),
-    });
-    return `Created ${clean}`;
   },
 });

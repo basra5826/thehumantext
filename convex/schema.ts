@@ -5,6 +5,7 @@ export default defineSchema({
   // One row per logged-in user: their word balance and status
   accounts: defineTable({
     userId: v.string(),
+    email: v.optional(v.string()),
     wordsLeft: v.number(),
     plan: v.union(v.literal("free"), v.literal("trial"), v.literal("pro")),
     role: v.union(v.literal("user"), v.literal("admin")),
