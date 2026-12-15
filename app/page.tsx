@@ -52,9 +52,9 @@ const EN_STYLES = [
   { id: "normal", label: "Normal" },
   { id: "formal", label: "Formal" },
   { id: "student", label: "Student" },
-  { id: "writer", label: "Writer" },
+  { id: "writer", label: "Professional writer" },
   { id: "oldstyle", label: "Old style" },
-  { id: "southern", label: "Southern" },
+  { id: "esl", label: "ESL" },
 ];
 
 export default function Home() {
@@ -69,6 +69,7 @@ export default function Home() {
   const [codeMsg, setCodeMsg] = useState("");
   const [text, setText] = useState("");
   const [style, setStyle] = useState("normal");
+  const [typo, setTypo] = useState(0);
   const [output, setOutput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -103,13 +104,13 @@ export default function Home() {
     try {
       const chosen = lang === "ar" ? "arabic" : style;
       if (user) {
-        const res = await humanize({ text, style: chosen });
+        const res = await humanize({ text, style: chosen, typoLevel: lang === "ar" ? 0 : typo });
         setOutput(res.result);
       } else {
         const r = await fetch("/api/guest-humanize", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text, style: chosen }),
+          body: JSON.stringify({ text, style: chosen, typoLevel: lang === "ar" ? 0 : typo }),
         });
         const data = await r.json();
         if (!r.ok) throw new Error(data.error);
@@ -179,6 +180,20 @@ export default function Home() {
                   }}
                 >
                   {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {lang === "en" && (
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 20 }}>
+              <span>Typos:</span>
+              {[0, 10, 20, 30].map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setTypo(n)}
+                  style={{ ...box, background: typo === n ? "#111" : "#fff", color: typo === n ? "#fff" : "#111" }}
+                >
+                  {n === 0 ? "Off" : `${n}%`}
                 </button>
               ))}
             </div>

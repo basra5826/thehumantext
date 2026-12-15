@@ -9,14 +9,15 @@ const STYLES: Record<string, string> = {
   normal: "Natural, everyday English, like a thoughtful person talking. Clear and relaxed.",
   formal: "Formal, professional English. Polished but still natural, never stiff.",
   student: "Like a real high-school or early-college student: simple vocabulary, varied sentence lengths, sincere, not too perfect.",
-  writer: "Like a skilled writer: vivid word choice, good rhythm, varied structure, a clear personal voice.",
+  writer: "Like a professional writer: precise word choice, strong flow, varied sentence structure, a confident and polished voice.",
   oldstyle: "A classic, old-fashioned English style, like a well-read person from the early 1900s, but still easy to understand.",
-  southern: "A warm, friendly American Southern voice with light regional flavor, respectful and readable.",
+  esl: "Like a fluent English-as-a-second-language writer: clear, correct English with plain, common vocabulary and straightforward sentences. Avoid idioms, slang and fancy words.",
   arabic: "Clear, natural Modern Standard Arabic (فصحى). Write the output in Arabic.",
 };
 
-const PAID_MAX_WORDS = 3000; // trial + Pro users, per request
-const CHUNK_WORDS = 700; // size of each piece sent to the AI
+const PAID_MAX_WORDS = 3000;
+const CHUNK_WORDS = 700;
+const TYPO_LEVELS = [0, 10, 20, 30];
 
 // Claude Haiku 5.5 prices (USD per million tokens)
 const IN_PER_M = 0.1;
@@ -26,12 +27,30 @@ function countWords(t: string): number {
   return t.trim().split(/\s+/).filter(Boolean).length;
 }
 
-function checkInput(text: string, style: string) {
+function checkInput(text: string, style: string, typoLevel: number) {
   if (!(style in STYLES)) throw new ConvexError("Unknown style");
+  if (!TYPO_LEVELS.includes(typoLevel)) throw new ConvexError("Unknown typo level");
   if (text.length > 40000) throw new ConvexError("Text is too long");
 }
 
-// Split long text into pieces by paragraph (and by sentence if a paragraph is huge)
+// Add one small natural typo to X% of sentences (English only)
+function addTypos(text: string, percent: number): string {
+  if (percent <= 0) return text;
+  return text.replace(/[^.!?\n]+[.!?]?/g, (sentence) => {
+    if (Math.random() * 100 >= percent) return sentence;
+    const words = sentence.match(/\b[a-z]{5,}\b/g); // lowercase words, 5+ letters
+    if (!words || words.length === 0) return sentence;
+    const target = words[Math.floor(Math.random() * words.length)];
+    const i = 1 + Math.floor(Math.random() * (target.length - 3)); // never first/last letter
+    const kind = Math.floor(Math.random() * 3);
+    let typo = target;
+    if (kind === 0) typo = target.slice(0, i) + target[i + 1] + target[i] + target.slice(i + 2); // swap
+    if (kind === 1) typo = target.slice(0, i) + target.slice(i + 1); // drop a letter
+    if (kind === 2) typo = target.slice(0, i) + target[i] + target.slice(i); // double a letter
+    return sentence.replace(new RegExp(`\\b${target}\\b`), typo);
+  });
+}
+
 function chunkText(text: string): string[] {
   const paras = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const chunks: string[] = [];
@@ -81,7 +100,6 @@ async function getUserId(ctx: MutationCtx): Promise<string | null> {
   }
 }
 
-// Shared checks: tool on, size limit, daily AI money cap
 async function checkSiteLimits(
   ctx: MutationCtx,
   words: number,
@@ -118,7 +136,6 @@ async function checkSiteLimits(
   return settings;
 }
 
-// One AI call for one piece of text
 async function callClaude(text: string, style: string) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
@@ -166,12 +183,13 @@ Rules:
   };
 }
 
-// Long text: split, rewrite all pieces at the same time, join back together
-async function humanizeText(text: string, style: string) {
+async function humanizeText(text: string, style: string, typoLevel: number) {
   const pieces = chunkText(text);
   const outs = await Promise.all(pieces.map((p) => callClaude(p, style)));
+  let result = outs.map((o) => o.result).join("\n\n");
+  if (style !== "arabic") result = addTypos(result, typoLevel);
   return {
-    result: outs.map((o) => o.result).join("\n\n"),
+    result,
     inputTokens: outs.reduce((s, o) => s + o.inputTokens, 0),
     outputTokens: outs.reduce((s, o) => s + o.outputTokens, 0),
   };
@@ -184,15 +202,12 @@ export const reserve = internalMutation({
   handler: async (ctx, { words }) => {
     const userId = await getUserId(ctx);
     if (!userId) throw new ConvexError("Please log in to use the humanizer");
-
     const account = await ctx.db
       .query("accounts")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
     if (!account || account.banned) throw new ConvexError("Account not available");
-
     await checkSiteLimits(ctx, words, account.plan !== "free");
-
     if (account.wordsLeft < words) {
       throw new ConvexError("Not enough words left. Enter a code or subscribe.");
     }
@@ -213,13 +228,17 @@ export const refund = internalMutation({
 });
 
 export const humanize = action({
-  args: { text: v.string(), style: v.string() },
-  handler: async (ctx, { text, style }): Promise<{ result: string; wordsUsed: number }> => {
-    checkInput(text, style);
+  args: { text: v.string(), style: v.string(), typoLevel: v.optional(v.number()) },
+  handler: async (
+    ctx,
+    { text, style, typoLevel }
+  ): Promise<{ result: string; wordsUsed: number }> => {
+    const typo = typoLevel ?? 0;
+    checkInput(text, style, typo);
     const words = countWords(text);
     const reserved: { userId: string } = await ctx.runMutation(internal.humanize.reserve, { words });
     try {
-      const ai = await humanizeText(text, style);
+      const ai = await humanizeText(text, style, typo);
       await ctx.runMutation(internal.humanize.logUsage, {
         userId: reserved.userId,
         words,
@@ -235,13 +254,12 @@ export const humanize = action({
   },
 });
 
-// ---------- Guests (not logged in) ----------
+// ---------- Guests ----------
 
 export const reserveGuest = internalMutation({
   args: { guestKey: v.string(), ipHash: v.string(), words: v.number() },
   handler: async (ctx, { guestKey, ipHash, words }) => {
     const settings = await checkSiteLimits(ctx, words, false);
-
     const guest = await ctx.db
       .query("guests")
       .withIndex("by_guestKey", (q) => q.eq("guestKey", guestKey))
@@ -251,7 +269,6 @@ export const reserveGuest = internalMutation({
       .withIndex("by_ipHash", (q) => q.eq("ipHash", ipHash))
       .collect();
     const usedByIp = sameIp.reduce((s, g) => s + g.wordsUsed, 0);
-
     const remaining = Math.min(
       settings.guestWords - (guest?.wordsUsed ?? 0),
       settings.guestWords - usedByIp
@@ -263,7 +280,6 @@ export const reserveGuest = internalMutation({
           : "Free words used up. Log in to get 150 free words."
       );
     }
-
     if (guest) {
       await ctx.db.patch(guest._id, { wordsUsed: guest.wordsUsed + words });
     } else {
@@ -298,17 +314,19 @@ export const guestHumanize = action({
     ipHash: v.string(),
     text: v.string(),
     style: v.string(),
+    typoLevel: v.optional(v.number()),
   },
   handler: async (
     ctx,
-    { secret, guestKey, ipHash, text, style }
+    { secret, guestKey, ipHash, text, style, typoLevel }
   ): Promise<{ result: string; remaining: number }> => {
     const expected = process.env.GUEST_SERVER_SECRET ?? "";
     if (!expected || !safeEqual(secret, expected)) throw new ConvexError("Not allowed");
     if (!/^[a-f0-9]{64}$/.test(guestKey) || !/^[a-f0-9]{64}$/.test(ipHash)) {
       throw new ConvexError("Not allowed");
     }
-    checkInput(text, style);
+    const typo = typoLevel ?? 0;
+    checkInput(text, style, typo);
     const words = countWords(text);
     const reserved: { remaining: number } = await ctx.runMutation(internal.humanize.reserveGuest, {
       guestKey,
@@ -316,7 +334,7 @@ export const guestHumanize = action({
       words,
     });
     try {
-      const ai = await humanizeText(text, style);
+      const ai = await humanizeText(text, style, typo);
       await ctx.runMutation(internal.humanize.logUsage, {
         guestKey,
         words,

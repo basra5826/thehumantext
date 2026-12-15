@@ -11,7 +11,7 @@ function hash(value: string): string {
 }
 
 export async function POST(req: NextRequest) {
-  let body: { text?: unknown; style?: unknown };
+  let body: { text?: unknown; style?: unknown; typoLevel?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
   }
   const text = typeof body.text === "string" ? body.text : "";
   const style = typeof body.style === "string" ? body.style : "normal";
+  const typoLevel = typeof body.typoLevel === "number" ? body.typoLevel : 0;
 
   // Hidden visitor ID cookie
   let gid = req.cookies.get("thg")?.value ?? "";
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
       ipHash: hash(`ip:${ip}`),
       text,
       style,
+      typoLevel,
     });
     res = NextResponse.json(out);
   } catch (e) {
