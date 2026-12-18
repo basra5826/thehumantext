@@ -117,6 +117,58 @@ const SYSTEM_PROMPT =
 // The model was trained on paragraphs of up to ~220 words, so send it pieces that size.
 const MODEL_CHUNK_WORDS = 220;
 
+// How many versions the model writes per paragraph. More = more consistent results, more GPU time.
+const CANDIDATES = 3;
+
+const normWord = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** Numbers and proper names in `src` that are missing from `out` (0 = all kept). */
+function missingFacts(src: string, out: string) {
+  const numRe = /\d+(?:[.,]\d+)*%?/g;
+  const clean = (n: string) => n.replace(/,/g, "").replace(/\.$/, "");
+  const outNums = new Set((out.match(numRe) ?? []).map(clean));
+  const low = out.toLowerCase();
+  const starts = new Set(
+    (src.match(/(?:^|[.!?]\s+)([A-Z][a-z]+)/g) ?? []).map((x) => x.replace(/^[.!?\s]+/, ""))
+  );
+  const names = new Set(
+    (src.match(/\b[A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)*/g) ?? []).filter(
+      (c) => !(c.split(" ").length === 1 && starts.has(c))
+    )
+  );
+  let miss = 0;
+  new Set((src.match(numRe) ?? []).map(clean)).forEach((n) => {
+    if (!outNums.has(n)) miss++;
+  });
+  names.forEach((n) => {
+    if (!low.includes(n.toLowerCase())) miss++;
+  });
+  return miss;
+}
+
+/** Share of the output's word pairs that also appear in the input (lower = more rewritten). */
+function overlap(src: string, out: string) {
+  const pairs = (t: string) => {
+    const w = t.split(/\s+/).map(normWord).filter(Boolean);
+    return w.slice(1).map((x, i) => w[i] + " " + x);
+  };
+  const a = new Set(pairs(src));
+  const b = pairs(out);
+  return b.length ? b.filter((p) => a.has(p)).length / b.length : 1;
+}
+
+/** Keep the version that keeps every fact, stays close in length, and changes the most. */
+function pickBest(src: string, candidates: string[]) {
+  const n = countWords(src);
+  const scored = candidates.map((c) => {
+    const ratio = countWords(c) / Math.max(1, n);
+    const lengthPenalty = ratio < 0.55 || ratio > 1.35 ? 1 : 0;
+    return { c, key: [missingFacts(src, c), lengthPenalty, overlap(src, c)] };
+  });
+  scored.sort((x, y) => x.key[0] - y.key[0] || x.key[1] - y.key[1] || x.key[2] - y.key[2]);
+  return scored[0].c;
+}
+
 async function callModel(text: string, style: string) {
   const base = process.env.MODAL_HUMANIZER_URL?.replace(/\/+$/, "");
   const key = process.env.MODAL_HUMANIZER_KEY;
@@ -129,7 +181,8 @@ async function callModel(text: string, style: string) {
       { role: "system", content: hint ? `${SYSTEM_PROMPT} ${hint}` : SYSTEM_PROMPT },
       { role: "user", content: text },
     ],
-    temperature: 0.7,
+    n: CANDIDATES, // several versions at once; the best one is picked below
+    temperature: 0.8,
     top_p: 0.9,
     max_tokens: Math.min(1200, Math.ceil(words * 1.8) + 40),
   });
@@ -149,10 +202,13 @@ async function callModel(text: string, style: string) {
           choices?: { message?: { content?: string } }[];
           usage?: { prompt_tokens: number; completion_tokens: number };
         };
-        const result = (data.choices?.[0]?.message?.content ?? "").trim();
-        if (!result) throw new Error("Empty response from model");
+        const candidates = (data.choices ?? [])
+          .map((c) => (c.message?.content ?? "").trim())
+          .filter(Boolean)
+          .map((c) => capLength(text, c));
+        if (!candidates.length) throw new Error("Empty response from model");
         return {
-          result,
+          result: pickBest(text, candidates),
           inputTokens: data.usage?.prompt_tokens ?? 0,
           outputTokens: data.usage?.completion_tokens ?? 0,
         };
@@ -212,7 +268,7 @@ async function humanizeText(text: string, style: string) {
     const pieces = chunkText(part.text, MODEL_CHUNK_WORDS);
     const outs = await Promise.all(pieces.map((p) => callModel(p, style)));
     return {
-      text: pieces.map((p, i) => capLength(p, outs[i].result)).join(" "),
+      text: outs.map((o) => o.result).join(" "),
       inputTokens: outs.reduce((n, o) => n + o.inputTokens, 0),
       outputTokens: outs.reduce((n, o) => n + o.outputTokens, 0),
     };
