@@ -7,6 +7,11 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   partialPrefetching: true,
+  // Public API: thehumantext.com/v1/... is served by Convex HTTP actions
+  async rewrites() {
+    const site = process.env.NEXT_PUBLIC_CONVEX_SITE_URL;
+    return site ? [{ source: "/v1/:path*", destination: `${site}/v1/:path*` }] : [];
+  },
   turbopack: {
     rules: {
       "*.css": {

@@ -54,9 +54,29 @@ export default defineSchema({
     inputTokens: v.number(),
     outputTokens: v.number(),
     createdAt: v.number(),
+    // "claude" (paid per token) or "own" (our model on Modal). Missing = claude (older rows).
+    engine: v.optional(v.string()),
+    // "web" or "api"
+    source: v.optional(v.string()),
   })
     .index("by_userId", ["userId"])
     .index("by_createdAt", ["createdAt"]),
+
+  // API keys for businesses. Only a SHA-256 hash of the key is stored, never the key itself.
+  apiKeys: defineTable({
+    userId: v.string(),
+    name: v.string(),
+    prefix: v.string(), // first characters, shown in the dashboard ("tht_ab12cd…")
+    keyHash: v.string(),
+    createdAt: v.number(),
+    lastUsedAt: v.optional(v.number()),
+    revoked: v.boolean(),
+    // simple per-key rate limit (fixed 1-minute window)
+    windowStart: v.optional(v.number()),
+    windowCount: v.optional(v.number()),
+  })
+    .index("by_keyHash", ["keyHash"])
+    .index("by_userId", ["userId"]),
 
   settings: defineTable({
     guestWords: v.number(),

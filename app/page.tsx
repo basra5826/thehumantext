@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
@@ -146,9 +147,14 @@ export default function Home() {
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
         <h1 style={{ fontSize: 28 }}>{t.title}</h1>
-        <button onClick={toggleLang} style={{ ...box, background: "#fff" }}>
-          {t.switch}
-        </button>
+        <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <Link href="/developers" style={{ textDecoration: "underline" }}>
+            API
+          </Link>
+          <button onClick={toggleLang} style={{ ...box, background: "#fff" }}>
+            {t.switch}
+          </button>
+        </div>
       </div>
 
       {user === undefined && <p>{t.loading}</p>}

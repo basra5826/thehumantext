@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { action, internalMutation } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
@@ -51,7 +51,7 @@ function addTypos(text: string, percent: number): string {
   });
 }
 
-function chunkText(text: string): string[] {
+function chunkText(text: string, maxWords: number = CHUNK_WORDS): string[] {
   const paras = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const chunks: string[] = [];
   let cur: string[] = [];
@@ -65,14 +65,14 @@ function chunkText(text: string): string[] {
   };
   for (const p of paras) {
     const w = countWords(p);
-    if (w > CHUNK_WORDS) {
+    if (w > maxWords) {
       flush();
       const sentences = p.match(/[^.!?؟]+[.!?؟]*\s*/g) ?? [p];
       let s: string[] = [];
       let sw = 0;
       for (const sen of sentences) {
         const n = countWords(sen);
-        if (sw + n > CHUNK_WORDS && s.length) {
+        if (sw + n > maxWords && s.length) {
           chunks.push(s.join("").trim());
           s = [];
           sw = 0;
@@ -83,7 +83,7 @@ function chunkText(text: string): string[] {
       if (s.length) chunks.push(s.join("").trim());
       continue;
     }
-    if (curWords + w > CHUNK_WORDS) flush();
+    if (curWords + w > maxWords) flush();
     cur.push(p);
     curWords += w;
   }
@@ -126,10 +126,12 @@ async function checkSiteLimits(
     .query("usageLog")
     .withIndex("by_createdAt", (q) => q.gte("createdAt", startOfDay.getTime()))
     .collect();
-  const spentCents = today.reduce(
-    (sum, r) => sum + ((r.inputTokens * IN_PER_M + r.outputTokens * OUT_PER_M) / 1e6) * 100,
-    0
-  );
+  const spentCents = today
+    .filter((r) => (r.engine ?? "claude") === "claude")
+    .reduce(
+      (sum, r) => sum + ((r.inputTokens * IN_PER_M + r.outputTokens * OUT_PER_M) / 1e6) * 100,
+      0
+    );
   if (spentCents >= settings.dailySpendCapCents) {
     throw new ConvexError("We're very busy today. Please try again tomorrow.");
   }
@@ -183,13 +185,94 @@ Rules:
   };
 }
 
+// ---------- Our own trained model (served on Modal) ----------
+
+// Must match the system prompt used in training (Colab notebook, Step 4).
+const OWN_SYSTEM_PROMPT =
+  "Rewrite the user's text so it reads like natural human writing. " +
+  "Keep the exact meaning, every fact, name, number and citation. " +
+  "Return only the rewritten text.";
+// The model was trained on paragraphs of up to ~220 words, so send it pieces that size.
+const OWN_CHUNK_WORDS = 220;
+
+// Which styles use our own model. Set in Convex env, e.g. OWN_MODEL_STYLES=normal,student
+// Other styles (and Arabic, which the model hasn't learned yet) keep using Claude.
+function ownModelStyles(): string[] {
+  return (process.env.OWN_MODEL_STYLES ?? "normal")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function shouldUseOwnModel(style: string): boolean {
+  return (
+    !!process.env.MODAL_HUMANIZER_URL &&
+    !!process.env.MODAL_HUMANIZER_KEY &&
+    style !== "arabic" &&
+    ownModelStyles().includes(style)
+  );
+}
+
+async function callOwnModel(text: string) {
+  const base = process.env.MODAL_HUMANIZER_URL!.replace(/\/+$/, "");
+  const words = countWords(text);
+  const res = await fetch(`${base}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${process.env.MODAL_HUMANIZER_KEY}`,
+    },
+    body: JSON.stringify({
+      model: "humanizer",
+      messages: [
+        { role: "system", content: OWN_SYSTEM_PROMPT },
+        { role: "user", content: text },
+      ],
+      temperature: 0.7,
+      top_p: 0.9,
+      max_tokens: Math.min(1500, words * 3 + 100),
+    }),
+  });
+  if (!res.ok) throw new Error(`Own model error ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const data = (await res.json()) as {
+    choices?: { message?: { content?: string } }[];
+    usage?: { prompt_tokens: number; completion_tokens: number };
+  };
+  const result = (data.choices?.[0]?.message?.content ?? "").trim();
+  if (!result) throw new Error("Empty response from own model");
+  return {
+    result,
+    inputTokens: data.usage?.prompt_tokens ?? 0,
+    outputTokens: data.usage?.completion_tokens ?? 0,
+  };
+}
+
 async function humanizeText(text: string, style: string, typoLevel: number) {
-  const pieces = chunkText(text);
-  const outs = await Promise.all(pieces.map((p) => callClaude(p, style)));
+  let engine: "own" | "claude" = "claude";
+  let outs: { result: string; inputTokens: number; outputTokens: number }[] | null = null;
+
+  if (shouldUseOwnModel(style)) {
+    try {
+      const pieces = chunkText(text, OWN_CHUNK_WORDS);
+      outs = await Promise.all(pieces.map((p) => callOwnModel(p)));
+      engine = "own";
+    } catch (e) {
+      // Model asleep/starting or down: fall back to Claude so the user still gets a result
+      console.error("own model failed, using Claude:", e instanceof Error ? e.message : e);
+      outs = null;
+    }
+  }
+  if (!outs) {
+    const pieces = chunkText(text);
+    outs = await Promise.all(pieces.map((p) => callClaude(p, style)));
+    engine = "claude";
+  }
+
   let result = outs.map((o) => o.result).join("\n\n");
   if (style !== "arabic") result = addTypos(result, typoLevel);
   return {
     result,
+    engine,
     inputTokens: outs.reduce((s, o) => s + o.inputTokens, 0),
     outputTokens: outs.reduce((s, o) => s + o.outputTokens, 0),
   };
@@ -244,6 +327,8 @@ export const humanize = action({
         words,
         inputTokens: ai.inputTokens,
         outputTokens: ai.outputTokens,
+        engine: ai.engine,
+        source: "web",
       });
       return { result: ai.result, wordsUsed: words };
     } catch (e) {
@@ -340,6 +425,8 @@ export const guestHumanize = action({
         words,
         inputTokens: ai.inputTokens,
         outputTokens: ai.outputTokens,
+        engine: ai.engine,
+        source: "web",
       });
       return { result: ai.result, remaining: reserved.remaining };
     } catch (e) {
@@ -359,6 +446,8 @@ export const logUsage = internalMutation({
     words: v.number(),
     inputTokens: v.number(),
     outputTokens: v.number(),
+    engine: v.optional(v.string()),
+    source: v.optional(v.string()),
   },
   handler: async (ctx, a) => {
     await ctx.db.insert("usageLog", {
@@ -368,7 +457,122 @@ export const logUsage = internalMutation({
       words: a.words,
       inputTokens: a.inputTokens,
       outputTokens: a.outputTokens,
+      engine: a.engine,
+      source: a.source,
       createdAt: Date.now(),
     });
+  },
+});
+
+// ---------- Public API (businesses, with API keys) ----------
+
+const API_RATE_PER_MINUTE = 60;
+
+type ApiFail = { ok: false; status: number; error: string };
+
+export const reserveForApiKey = internalMutation({
+  args: { keyHash: v.string(), words: v.number() },
+  handler: async (ctx, { keyHash, words }): Promise<{ ok: true; userId: string } | ApiFail> => {
+    const key = await ctx.db
+      .query("apiKeys")
+      .withIndex("by_keyHash", (q) => q.eq("keyHash", keyHash))
+      .unique();
+    if (!key || key.revoked) return { ok: false, status: 401, error: "Invalid API key" };
+
+    const account = await ctx.db
+      .query("accounts")
+      .withIndex("by_userId", (q) => q.eq("userId", key.userId))
+      .unique();
+    if (!account || account.banned) return { ok: false, status: 403, error: "Account not available" };
+
+    // rate limit: fixed 1-minute window per key
+    const now = Date.now();
+    const inWindow = key.windowStart !== undefined && now - key.windowStart < 60_000;
+    const count = inWindow ? (key.windowCount ?? 0) : 0;
+    if (count >= API_RATE_PER_MINUTE) {
+      return { ok: false, status: 429, error: `Rate limit: max ${API_RATE_PER_MINUTE} requests per minute` };
+    }
+
+    try {
+      await checkSiteLimits(ctx, words, account.plan !== "free");
+    } catch (e) {
+      const msg = e instanceof ConvexError ? String(e.data) : "Service unavailable";
+      const status = msg.includes("paused") || msg.includes("busy") ? 503 : 400;
+      return { ok: false, status, error: msg };
+    }
+    if (account.wordsLeft < words) {
+      return { ok: false, status: 402, error: "Not enough words left. Top up or upgrade your plan." };
+    }
+
+    await ctx.db.patch(account._id, { wordsLeft: account.wordsLeft - words });
+    await ctx.db.patch(key._id, {
+      lastUsedAt: now,
+      windowStart: inWindow ? key.windowStart : now,
+      windowCount: count + 1,
+    });
+    return { ok: true, userId: key.userId };
+  },
+});
+
+export const apiHumanize = internalAction({
+  args: { keyHash: v.string(), text: v.string(), style: v.string(), typoLevel: v.number() },
+  handler: async (
+    ctx,
+    { keyHash, text, style, typoLevel }
+  ): Promise<{ ok: true; result: string; wordsUsed: number; wordsLeft: number } | ApiFail> => {
+    if (!(style in STYLES)) return { ok: false, status: 400, error: `Unknown style. Use one of: ${Object.keys(STYLES).join(", ")}` };
+    if (!TYPO_LEVELS.includes(typoLevel)) return { ok: false, status: 400, error: "typo_level must be 0, 10, 20 or 30" };
+    if (text.length > 40000) return { ok: false, status: 400, error: "Text is too long" };
+    const words = countWords(text);
+    if (words < 1) return { ok: false, status: 400, error: "text is empty" };
+
+    const reserved = await ctx.runMutation(internal.humanize.reserveForApiKey, { keyHash, words });
+    if (!reserved.ok) return reserved;
+
+    try {
+      const ai = await humanizeText(text, style, typoLevel);
+      await ctx.runMutation(internal.humanize.logUsage, {
+        userId: reserved.userId,
+        words,
+        inputTokens: ai.inputTokens,
+        outputTokens: ai.outputTokens,
+        engine: ai.engine,
+        source: "api",
+      });
+      const left = await ctx.runQuery(internal.humanize.wordsLeftFor, { userId: reserved.userId });
+      return { ok: true, result: ai.result, wordsUsed: words, wordsLeft: left };
+    } catch (e) {
+      await ctx.runMutation(internal.humanize.refund, { userId: reserved.userId, words });
+      console.error("api humanize failed:", e instanceof Error ? e.message : e);
+      return { ok: false, status: 500, error: "Something went wrong. Your words were not charged. Please retry." };
+    }
+  },
+});
+
+export const wordsLeftFor = internalQuery({
+  args: { userId: v.string() },
+  handler: async (ctx, { userId }): Promise<number> => {
+    const account = await ctx.db
+      .query("accounts")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    return account?.wordsLeft ?? 0;
+  },
+});
+
+export const apiAccount = internalQuery({
+  args: { keyHash: v.string() },
+  handler: async (ctx, { keyHash }) => {
+    const key = await ctx.db
+      .query("apiKeys")
+      .withIndex("by_keyHash", (q) => q.eq("keyHash", keyHash))
+      .unique();
+    if (!key || key.revoked) return null;
+    const account = await ctx.db
+      .query("accounts")
+      .withIndex("by_userId", (q) => q.eq("userId", key.userId))
+      .unique();
+    if (!account || account.banned) return null;
+    return { wordsLeft: account.wordsLeft, plan: account.plan };
   },
 });
