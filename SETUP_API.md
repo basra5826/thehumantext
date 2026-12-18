@@ -18,7 +18,7 @@ Run on your Mac, inside this project folder:
 ```bash
 pip install modal
 modal setup                                   # opens the browser to log in
-modal secret create humanizer-secrets \
+modal secret create thehumantext \
   HF_TOKEN=hf_your_read_token \
   HUMANIZER_API_KEY=pick-a-long-random-password
 modal deploy modal/serve_humanizer.py

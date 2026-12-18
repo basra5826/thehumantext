@@ -7,7 +7,7 @@ protected by an API key, and scales to zero when nobody is using it.
 One-time setup (on your Mac, in this repo folder):
     pip install modal
     modal setup                     # log in to Modal
-    modal secret create humanizer-secrets \
+    modal secret create thehumantext \
         HF_TOKEN=hf_xxx \
         HUMANIZER_API_KEY=<any long random password>
 
@@ -52,7 +52,7 @@ app = modal.App("thehumantext-humanizer")
     timeout=30 * 60,
     scaledown_window=10 * 60,         # stay warm 10 min after the last request
     min_containers=MIN_CONTAINERS,
-    secrets=[modal.Secret.from_name("humanizer-secrets")],
+    secrets=[modal.Secret.from_name("thehumantext")],
     volumes={"/root/.cache/huggingface": hf_cache, "/root/.cache/vllm": vllm_cache},
 )
 @modal.concurrent(max_inputs=32)      # one GPU handles many requests at once
