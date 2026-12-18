@@ -36,8 +36,8 @@ function Stats() {
     ["Requests today", `${s.requestsToday} (${s.guestRequestsToday} guest)`],
     ["Words today", s.wordsToday],
     ["Words this month", s.wordsMonth],
-    ["AI cost today", `$${(s.costTodayCents / 100).toFixed(4)}`],
-    ["AI cost this month", `$${(s.costMonthCents / 100).toFixed(4)}`],
+    ["Old Claude cost today", `$${(s.costTodayCents / 100).toFixed(4)}`],
+    ["Old Claude cost this month", `$${(s.costMonthCents / 100).toFixed(4)}`],
   ];
   return (
     <section style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 32 }}>
@@ -242,7 +242,7 @@ function Settings() {
       {num("guestWords", "Guest free words")}
       {num("signupBonusWords", "Extra words on signup")}
       {num("maxWordsPerRequest", "Max words per request")}
-      {num("dailySpendCapCents", "Daily AI cap (cents, 300 = $3)")}
+      {num("dailySpendCapCents", "Daily AI cap (not used: own model is billed by Modal)")}
       {tog("humanizeEnabled", "Humanizer on")}
       {tog("detectEnabled", "Detector on")}
       {tog("citeEnabled", "Cite & Format on")}

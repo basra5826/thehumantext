@@ -45,21 +45,19 @@ http.route({
     if (!keyHash) {
       return json({ error: "Missing or malformed API key. Send: Authorization: Bearer tht_..." }, 401);
     }
-    let body: { text?: unknown; style?: unknown; typo_level?: unknown };
+    let body: { text?: unknown; style?: unknown };
     try {
       body = await req.json();
     } catch {
       return json({ error: "Body must be JSON" }, 400);
     }
     if (typeof body.text !== "string") return json({ error: "'text' (string) is required" }, 400);
-    const style = typeof body.style === "string" ? body.style : "normal";
-    const typoLevel = typeof body.typo_level === "number" ? body.typo_level : 0;
+    const style = typeof body.style === "string" ? body.style : "standard";
 
     const r = await ctx.runAction(internal.humanize.apiHumanize, {
       keyHash,
       text: body.text,
       style,
-      typoLevel,
     });
     if (!r.ok) return json({ error: r.error }, r.status);
     return json({ text: r.result, words_used: r.wordsUsed, words_left: r.wordsLeft });

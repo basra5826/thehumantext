@@ -4,10 +4,14 @@ import type { QueryCtx, MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { authComponent } from "./auth";
 
+// Old Claude Haiku prices. Only rows made before the switch to our own model
+// (engine missing or "claude") cost per token; our own model is paid as GPU time on Modal.
 const IN_PER_M = 0.1;
 const OUT_PER_M = 0.5;
 const cents = (rows: Doc<"usageLog">[]) =>
-  rows.reduce((s, r) => s + ((r.inputTokens * IN_PER_M + r.outputTokens * OUT_PER_M) / 1e6) * 100, 0);
+  rows
+    .filter((r) => r.engine !== "own")
+    .reduce((s, r) => s + ((r.inputTokens * IN_PER_M + r.outputTokens * OUT_PER_M) / 1e6) * 100, 0);
 
 async function getAdmin(ctx: QueryCtx | MutationCtx) {
   try {

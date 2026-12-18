@@ -13,6 +13,8 @@ One-time setup (on your Mac, in this repo folder):
 
 Deploy (and after every new model version):
     modal deploy modal/serve_humanizer.py
+Keep one GPU always ready (no waiting for users, costs more):
+    MIN_CONTAINERS=1 modal deploy modal/serve_humanizer.py
 
 Modal prints a URL like https://<you>--thehumantext-humanizer-serve.modal.run
 Put it in Convex:  npx convex env set MODAL_HUMANIZER_URL <that URL>
@@ -26,6 +28,9 @@ import modal
 MODEL = "AAYHtech/humanizer"
 MODEL_REVISION = os.environ.get("MODEL_REVISION", "main")   # or a tag like "v3"
 GPU = "L4"            # 24 GB: fits the 7B model in 16-bit
+# 0 = scale to zero when idle (cheapest; the first request after a quiet period waits
+# for the GPU to start). 1 = always one GPU ready (fast for every user; you pay 24/7).
+MIN_CONTAINERS = int(os.environ.get("MIN_CONTAINERS", "0"))
 MAX_MODEL_LEN = 4096
 
 image = (
@@ -45,7 +50,8 @@ app = modal.App("thehumantext-humanizer")
     image=image,
     gpu=GPU,
     timeout=30 * 60,
-    scaledown_window=5 * 60,          # stay warm 5 min after the last request
+    scaledown_window=10 * 60,         # stay warm 10 min after the last request
+    min_containers=MIN_CONTAINERS,
     secrets=[modal.Secret.from_name("humanizer-secrets")],
     volumes={"/root/.cache/huggingface": hf_cache, "/root/.cache/vllm": vllm_cache},
 )

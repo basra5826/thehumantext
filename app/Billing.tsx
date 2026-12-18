@@ -7,36 +7,50 @@ import { api } from "@/convex/_generated/api";
 
 const TEXT = {
   en: {
-    terms: "$1.99 today for a 3-day trial (3,000 words). Then $9.99/month (20,000 words/month). Cancel anytime.",
-    start: "Start 3-day trial — $1.99",
-    manage: "Manage or cancel subscription",
-    trial: "Plan: 3-day trial",
-    pro: "Plan: Pro",
-    upgradeText: "Need more words now? End your trial and get 20,000 words today. Your card on file will be charged $9.99, then $9.99 every month. Cancel anytime.",
-    upgrade: "Upgrade to Pro now — $9.99/month",
-    upgraded: "✅ You're on Pro! 20,000 words are being added.",
+    start: "Start the 3-day trial for $1.99",
+    again: "Subscribe for $9.99/month",
+    manage: "Manage or cancel",
+    upgrade: "Switch to Pro now",
+    upgradeNote: "Ends your trial today: $9.99 is charged to your saved card and 20,000 words are added.",
+    upgraded: "You're on Pro. 20,000 words are being added.",
     confirm: "Charge $9.99 now to your saved card and start Pro?",
-    success: "✅ Payment received! Your words are being added.",
-    canceled: "Checkout canceled. No charge was made.",
-    wait: "Please wait…",
+    success: "Payment received. Your words are being added.",
+    canceled: "Checkout canceled. You weren't charged.",
+    current: "Your current plan",
+    wait: "Opening…",
+    failed: "Something went wrong. Try again.",
   },
   ar: {
-    terms: "1.99$ اليوم لتجربة مدتها 3 أيام (3,000 كلمة). ثم 9.99$ شهرياً (20,000 كلمة شهرياً). يمكنك الإلغاء في أي وقت.",
-    start: "ابدأ التجربة لمدة 3 أيام — 1.99$",
+    start: "ابدأ تجربة 3 أيام بـ 1.99$",
+    again: "اشترك بـ 9.99$ شهرياً",
     manage: "إدارة الاشتراك أو إلغاؤه",
-    trial: "الخطة: تجربة 3 أيام",
-    pro: "الخطة: احترافية",
-    upgradeText: "تحتاج كلمات أكثر الآن؟ أنهِ التجربة واحصل على 20,000 كلمة اليوم. سيتم خصم 9.99$ من بطاقتك المحفوظة، ثم 9.99$ كل شهر. يمكنك الإلغاء في أي وقت.",
-    upgrade: "الترقية إلى الخطة الاحترافية الآن — 9.99$ شهرياً",
-    upgraded: "✅ أنت الآن على الخطة الاحترافية! تتم إضافة 20,000 كلمة.",
+    upgrade: "انتقل إلى الخطة الاحترافية الآن",
+    upgradeNote: "تنتهي تجربتك اليوم: يُخصم 9.99$ من بطاقتك المحفوظة وتُضاف 20,000 كلمة.",
+    upgraded: "أنت الآن على الخطة الاحترافية. تتم إضافة 20,000 كلمة.",
     confirm: "هل تريد خصم 9.99$ الآن من بطاقتك المحفوظة وبدء الخطة الاحترافية؟",
-    success: "✅ تم استلام الدفع! تتم إضافة كلماتك الآن.",
-    canceled: "تم إلغاء الدفع. لم يتم خصم أي مبلغ.",
-    wait: "يرجى الانتظار…",
+    success: "تم استلام الدفع. تتم إضافة كلماتك الآن.",
+    canceled: "أُلغي الدفع. لم يتم خصم أي مبلغ.",
+    current: "خطتك الحالية",
+    wait: "جارٍ الفتح…",
+    failed: "حدث خطأ. حاول مرة أخرى.",
   },
 };
 
-export function Billing({ lang, plan }: { lang: "en" | "ar"; plan: string }) {
+const primary =
+  "inline-flex w-full items-center justify-center rounded-md bg-pencil px-4 py-2.5 text-sm font-semibold text-white hover:bg-pencil-dark disabled:opacity-60";
+const secondary =
+  "inline-flex w-full items-center justify-center rounded-md border border-rule bg-sheet px-4 py-2.5 text-sm font-semibold text-ink hover:border-ink disabled:opacity-60";
+
+/** Plan buttons for a signed-in user. `column` says which pricing column is asking. */
+export function Billing({
+  lang,
+  plan,
+  column,
+}: {
+  lang: "en" | "ar";
+  plan: string;
+  column: "trial" | "pro";
+}) {
   const t = TEXT[lang];
   const createCheckout = useAction(api.stripe.createCheckout);
   const createPortal = useAction(api.stripe.createPortal);
@@ -44,14 +58,8 @@ export function Billing({ lang, plan }: { lang: "en" | "ar"; plan: string }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
-  useEffect(() => {
-    const p = new URLSearchParams(window.location.search).get("checkout");
-    if (p === "success") setMsg(t.success);
-    if (p === "cancel") setMsg(t.canceled);
-  }, [t]);
-
   function errText(e: unknown) {
-    return `❌ ${e instanceof ConvexError ? String(e.data) : "Something went wrong"}`;
+    return e instanceof ConvexError ? String(e.data) : t.failed;
   }
 
   async function go(fn: () => Promise<string>) {
@@ -79,45 +87,76 @@ export function Billing({ lang, plan }: { lang: "en" | "ar"; plan: string }) {
     }
   }
 
-  const btn = { padding: "10px 18px", background: "#5b21b6", color: "#fff", borderRadius: 8 } as const;
-  const btn2 = { padding: "10px 18px", border: "1px solid #999", borderRadius: 8, background: "#fff" } as const;
-
-  return (
-    <div style={{ margin: "20px 0", padding: 16, border: "1px solid #ddd", borderRadius: 12 }}>
-      {plan === "free" && (
+  let body: React.ReactNode = null;
+  if (column === "trial") {
+    if (plan === "free")
+      body = (
+        <button className={primary} disabled={busy} onClick={() => go(() => createCheckout({}))}>
+          {busy ? t.wait : t.start}
+        </button>
+      );
+    else if (plan === "trial") body = <p className="text-sm font-semibold text-kept">{t.current}</p>;
+  } else {
+    if (plan === "pro")
+      body = (
         <>
-          <p style={{ marginBottom: 10, color: "#444" }}>{t.terms}</p>
-          <button onClick={() => go(() => createCheckout({}))} disabled={busy} style={btn}>
-            {busy ? t.wait : t.start}
-          </button>
-        </>
-      )}
-
-      {plan === "trial" && (
-        <>
-          <p style={{ marginBottom: 10 }}>{t.trial}</p>
-          <p style={{ marginBottom: 10, color: "#444" }}>{t.upgradeText}</p>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button onClick={onUpgrade} disabled={busy} style={btn}>
-              {busy ? t.wait : t.upgrade}
-            </button>
-            <button onClick={() => go(() => createPortal({}))} disabled={busy} style={btn2}>
-              {t.manage}
-            </button>
-          </div>
-        </>
-      )}
-
-      {plan === "pro" && (
-        <>
-          <p style={{ marginBottom: 10 }}>{t.pro}</p>
-          <button onClick={() => go(() => createPortal({}))} disabled={busy} style={btn2}>
+          <p className="mb-2 text-sm font-semibold text-kept">{t.current}</p>
+          <button className={secondary} disabled={busy} onClick={() => go(() => createPortal({}))}>
             {t.manage}
           </button>
         </>
-      )}
+      );
+    else if (plan === "trial")
+      body = (
+        <>
+          <button className={primary} disabled={busy} onClick={onUpgrade}>
+            {busy ? t.wait : t.upgrade}
+          </button>
+          <p className="mt-2 text-xs text-muted">{t.upgradeNote}</p>
+          <button className={`${secondary} mt-2`} disabled={busy} onClick={() => go(() => createPortal({}))}>
+            {t.manage}
+          </button>
+        </>
+      );
+    else
+      body = (
+        <button className={secondary} disabled={busy} onClick={() => go(() => createCheckout({}))}>
+          {busy ? t.wait : t.again}
+        </button>
+      );
+  }
 
-      {msg && <p style={{ marginTop: 10 }}>{msg}</p>}
+  return (
+    <div>
+      {body}
+      {msg && (
+        <p role="status" className="mt-2 text-sm">
+          {msg}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Banner shown after returning from Stripe Checkout. */
+export function CheckoutNotice({ lang }: { lang: "en" | "ar" }) {
+  const t = TEXT[lang];
+  const [state, setState] = useState<"" | "success" | "cancel">("");
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search).get("checkout");
+    // Read once from the URL after returning from Stripe
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (p === "success" || p === "cancel") setState(p);
+  }, []);
+  if (!state) return null;
+  return (
+    <div
+      role="status"
+      className={`border-b px-6 py-3 text-center text-sm ${
+        state === "success" ? "border-kept/30 bg-kept/10 text-kept" : "border-rule bg-sheet text-muted"
+      }`}
+    >
+      {state === "success" ? t.success : t.canceled}
     </div>
   );
 }

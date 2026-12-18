@@ -1,62 +1,165 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
-import { Billing } from "./Billing";
+import { Billing, CheckoutNotice } from "./Billing";
+import { checkFacts, countWords, markChanges } from "@/lib/textCheck";
+import { Wordmark } from "./Wordmark";
 
 type Lang = "en" | "ar";
+type Mode = "standard" | "formal" | "academic" | "simple" | "casual";
+
+const MODES: Mode[] = ["standard", "formal", "academic", "simple", "casual"];
 
 const T = {
   en: {
-    title: "The Human Text",
-    switch: "عربي",
-    google: "Continue with Google",
-    loading: "Loading…",
-    wordsLeft: "Words left",
-    paste: "Paste your AI text here…",
-    resultHere: "Your human text appears here",
-    words: "words",
-    humanize: "Humanize",
-    humanizing: "Humanizing…",
-    copy: "Copy",
-    enterCode: "Enter code",
-    redeem: "Redeem",
-    added: "Added {n} words!",
+    nav: { how: "How it works", pricing: "Pricing", api: "API", faq: "FAQ" },
+    switchLang: "العربية",
+    signIn: "Sign in with Google",
     signOut: "Sign out",
-    error: "Something went wrong",
+    headline: "Make AI drafts read like a person wrote them.",
+    sub: "Paste your text and get it back in natural, varied sentences. Your meaning, names, numbers and citations stay put, and every changed word is highlighted so you can check it.",
+    modes: { standard: "Standard", formal: "Formal", academic: "Academic", simple: "Simple", casual: "Casual" },
+    modeHelp: {
+      standard: "Our best all-round rewrite",
+      formal: "Professional and polished",
+      academic: "For essays and reports",
+      simple: "Plain words, short sentences",
+      casual: "Relaxed and conversational",
+    },
+    yourText: "Your text",
+    result: "Rewritten",
+    placeholder: "Paste the text you want to rewrite…",
+    empty: "Your rewrite appears here, with changed words highlighted.",
+    words: (n: number) => `${n.toLocaleString()} ${n === 1 ? "word" : "words"}`,
+    go: "Rewrite",
+    working: "Rewriting…",
+    slow: "Starting the model. The first rewrite after a quiet spell takes up to a minute.",
+    clear: "Clear",
+    copy: "Copy",
+    copied: "Copied",
+    showChanges: "Highlight changes",
+    factsOk: (n: number) => `All ${n} names and numbers kept`,
+    factsMiss: (m: string[]) => `Check these, they may have changed: ${m.join(", ")}`,
+    noFacts: "No names or numbers to check",
+    changedPct: (p: number) => `${p}% of words changed`,
+    guestLeft: (n: number) => `${n} free words left. Sign in for 90 more.`,
+    guestStart: "Try 60 words free, no account needed.",
+    left: (n: number) => `${n.toLocaleString()} words left`,
+    perRequest: (n: number) => `Up to ${n.toLocaleString()} words at a time`,
+    tooLong: (n: number) => `Shorten your text to ${n.toLocaleString()} words or fewer.`,
+    error: "The rewrite didn't finish. Try again in a moment.",
+    howTitle: "How it works",
+    how: [
+      ["Paste", "Drop in a draft from ChatGPT, Claude, Gemini or anywhere else. Pick a mode that fits where it's going."],
+      ["Rewrite", "Our own model, trained on human-written essays and articles, rewrites it paragraph by paragraph. No third-party AI sees your text."],
+      ["Check", "Changed words are highlighted and names and numbers are checked against your original, so nothing slips through unnoticed."],
+    ],
+    pricingTitle: "Pricing",
+    pricingSub: "Pay for words you rewrite. No hidden fees, cancel anytime.",
+    plans: {
+      free: { name: "Free", price: "$0", per: "", lines: ["60 words without an account", "90 more when you sign in", "Up to 1,000 words at a time"] },
+      trial: { name: "3-day trial", price: "$1.99", per: "once", lines: ["3,000 words for 3 days", "All modes", "Becomes Pro at $9.99/month unless you cancel"] },
+      pro: { name: "Pro", price: "$9.99", per: "/month", lines: ["20,000 words every month", "Up to 3,000 words at a time", "API access for your apps"] },
+    },
+    freeCta: "Use it above",
+    signInToBuy: "Sign in to start",
+    codeLabel: "Have a promo code?",
+    codeApply: "Apply",
+    codeAdded: (n: number) => `${n.toLocaleString()} words added.`,
+    apiTitle: "Build it into your product",
+    apiSub: "The same model is available over a simple HTTPS API. Create a key, send text, get the rewrite back. Words come from the same balance as the website.",
+    apiCta: "Read the API docs",
+    faqTitle: "Questions",
+    faq: [
+      ["Will the result pass AI detectors?", "No tool can honestly promise that. Detectors often disagree with each other and change over time. We test every new version of our model against public detectors and only release versions that score better than the last, but we don't guarantee any detector's result."],
+      ["Is my text stored?", "No. We keep a count of words used for billing, never the text itself. Your text goes only to our own model and is not used for training."],
+      ["What languages work?", "English is fully supported. Arabic is in beta: switch the site to Arabic to use it."],
+      ["Does it change my facts?", "It's trained to keep every name, number and citation. After each rewrite we check those against your original and flag anything that looks different, so you can fix it."],
+      ["Can I cancel?", "Yes, anytime from Manage or cancel. The trial is a one-time $1.99; if you don't cancel within 3 days it becomes Pro at $9.99 a month."],
+    ],
+    footer: "The Human Text",
+    privacy: "We store word counts, never your text.",
+    beta: "Beta",
   },
   ar: {
-    title: "النص البشري",
-    switch: "English",
-    google: "المتابعة باستخدام Google",
-    loading: "جارٍ التحميل…",
-    wordsLeft: "الكلمات المتبقية",
-    paste: "الصق النص المكتوب بالذكاء الاصطناعي هنا…",
-    resultHere: "سيظهر النص البشري هنا",
-    words: "كلمة",
-    humanize: "حوّل إلى نص بشري",
-    humanizing: "جارٍ التحويل…",
-    copy: "نسخ",
-    enterCode: "أدخل الرمز",
-    redeem: "استخدام الرمز",
-    added: "تمت إضافة {n} كلمة!",
+    nav: { how: "طريقة العمل", pricing: "الأسعار", api: "واجهة API", faq: "أسئلة" },
+    switchLang: "English",
+    signIn: "تسجيل الدخول عبر Google",
     signOut: "تسجيل الخروج",
-    error: "حدث خطأ ما",
+    headline: "اجعل نصوص الذكاء الاصطناعي تبدو كأن إنساناً كتبها.",
+    sub: "الصق نصك واستلمه بجمل طبيعية ومتنوعة. يبقى المعنى والأسماء والأرقام والمراجع كما هي، وتظهر كل كلمة تغيّرت بلون مميز لتراجعها.",
+    modes: { standard: "عادي", formal: "رسمي", academic: "أكاديمي", simple: "بسيط", casual: "ودّي" },
+    modeHelp: {
+      standard: "أفضل إعادة صياغة عامة",
+      formal: "مهني ومصقول",
+      academic: "للمقالات والتقارير",
+      simple: "كلمات سهلة وجمل قصيرة",
+      casual: "أسلوب حواري مريح",
+    },
+    yourText: "نصك",
+    result: "بعد إعادة الصياغة",
+    placeholder: "الصق النص الذي تريد إعادة صياغته…",
+    empty: "ستظهر النتيجة هنا مع تمييز الكلمات التي تغيّرت.",
+    words: (n: number) => `${n.toLocaleString("ar")} كلمة`,
+    go: "أعد الصياغة",
+    working: "جارٍ إعادة الصياغة…",
+    slow: "يتم تشغيل النموذج. قد تستغرق أول عملية بعد فترة هدوء حتى دقيقة.",
+    clear: "مسح",
+    copy: "نسخ",
+    copied: "تم النسخ",
+    showChanges: "تمييز التغييرات",
+    factsOk: (n: number) => `تم الحفاظ على جميع الأسماء والأرقام (${n})`,
+    factsMiss: (m: string[]) => `راجع هذه، ربما تغيّرت: ${m.join("، ")}`,
+    noFacts: "لا توجد أسماء أو أرقام للتحقق منها",
+    changedPct: (p: number) => `تغيّرت ${p}% من الكلمات`,
+    guestLeft: (n: number) => `تبقّى لك ${n} كلمة مجانية. سجّل الدخول لتحصل على 90 كلمة إضافية.`,
+    guestStart: "جرّب 60 كلمة مجاناً بدون حساب.",
+    left: (n: number) => `تبقّى ${n.toLocaleString("ar")} كلمة`,
+    perRequest: (n: number) => `حتى ${n.toLocaleString("ar")} كلمة في المرة`,
+    tooLong: (n: number) => `اختصر النص إلى ${n.toLocaleString("ar")} كلمة أو أقل.`,
+    error: "لم تكتمل إعادة الصياغة. حاول مرة أخرى بعد قليل.",
+    howTitle: "طريقة العمل",
+    how: [
+      ["الصق", "ضع مسودة من ChatGPT أو Claude أو Gemini أو أي مصدر آخر."],
+      ["أعد الصياغة", "نموذجنا الخاص المدرَّب على نصوص بشرية يعيد صياغة النص فقرة فقرة. لا يرى نصك أي ذكاء اصطناعي من طرف ثالث."],
+      ["راجع", "تظهر الكلمات المتغيّرة بلون مميز، ونتحقق من الأسماء والأرقام مقارنة بالنص الأصلي."],
+    ],
+    pricingTitle: "الأسعار",
+    pricingSub: "تدفع مقابل الكلمات التي تعيد صياغتها. بدون رسوم خفية، ويمكنك الإلغاء في أي وقت.",
+    plans: {
+      free: { name: "مجاني", price: "0$", per: "", lines: ["60 كلمة بدون حساب", "90 كلمة إضافية عند تسجيل الدخول", "حتى 1,000 كلمة في المرة"] },
+      trial: { name: "تجربة 3 أيام", price: "1.99$", per: "مرة واحدة", lines: ["3,000 كلمة لمدة 3 أيام", "جميع الأنماط", "تتحول إلى الاحترافية بـ 9.99$ شهرياً ما لم تلغِها"] },
+      pro: { name: "احترافية", price: "9.99$", per: "/شهرياً", lines: ["20,000 كلمة كل شهر", "حتى 3,000 كلمة في المرة", "الوصول إلى واجهة API"] },
+    },
+    freeCta: "استخدمه في الأعلى",
+    signInToBuy: "سجّل الدخول للبدء",
+    codeLabel: "لديك رمز ترويجي؟",
+    codeApply: "تطبيق",
+    codeAdded: (n: number) => `تمت إضافة ${n.toLocaleString("ar")} كلمة.`,
+    apiTitle: "أضفه إلى منتجك",
+    apiSub: "النموذج نفسه متاح عبر واجهة HTTPS بسيطة. أنشئ مفتاحاً، أرسل النص، واستلم النتيجة. تُخصم الكلمات من رصيدك نفسه.",
+    apiCta: "اقرأ توثيق الواجهة",
+    faqTitle: "أسئلة شائعة",
+    faq: [
+      ["هل ستتجاوز النتيجة أدوات كشف الذكاء الاصطناعي؟", "لا يمكن لأي أداة أن تعد بذلك بصدق. أدوات الكشف تختلف فيما بينها وتتغير باستمرار. نختبر كل إصدار جديد من نموذجنا ولا نطلق إلا الإصدارات الأفضل من سابقتها، لكننا لا نضمن نتيجة أي أداة كشف."],
+      ["هل يتم حفظ نصي؟", "لا. نحفظ عدد الكلمات المستخدمة للفوترة فقط، ولا نحفظ النص نفسه، ولا نستخدمه في التدريب."],
+      ["ما اللغات المدعومة؟", "الإنجليزية مدعومة بالكامل. العربية في مرحلة تجريبية."],
+      ["هل يغيّر الحقائق؟", "النموذج مدرَّب على الحفاظ على الأسماء والأرقام والمراجع، وبعد كل عملية نتحقق منها وننبهك إلى أي اختلاف."],
+      ["هل يمكنني الإلغاء؟", "نعم، في أي وقت من «إدارة الاشتراك». التجربة 1.99$ مرة واحدة، وإن لم تلغِها خلال 3 أيام تتحول إلى الاحترافية بـ 9.99$ شهرياً."],
+    ],
+    footer: "النص البشري",
+    privacy: "نحفظ عدد الكلمات فقط، ولا نحفظ نصك أبداً.",
+    beta: "تجريبي",
   },
 };
 
-const EN_STYLES = [
-  { id: "normal", label: "Normal" },
-  { id: "formal", label: "Formal" },
-  { id: "student", label: "Student" },
-  { id: "writer", label: "Professional writer" },
-  { id: "oldstyle", label: "Old style" },
-  { id: "esl", label: "ESL" },
-];
+const FREE_LIMIT = 1000;
+const PAID_LIMIT = 3000;
 
 export default function Home() {
   const user = useQuery(api.auth.getCurrentUser);
@@ -66,62 +169,82 @@ export default function Home() {
   const humanize = useAction(api.humanize.humanize);
 
   const [lang, setLang] = useState<Lang>("en");
-  const [code, setCode] = useState("");
-  const [codeMsg, setCodeMsg] = useState("");
+  const [mode, setMode] = useState<Mode>("standard");
   const [text, setText] = useState("");
-  const [style, setStyle] = useState("normal");
-  const [typo, setTypo] = useState(0);
+  const [source, setSource] = useState(""); // the text the current output was made from
   const [output, setOutput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [slow, setSlow] = useState(false);
   const [error, setError] = useState("");
   const [guestLeft, setGuestLeft] = useState<number | null>(null);
+  const [showChanges, setShowChanges] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const [code, setCode] = useState("");
+  const [codeMsg, setCodeMsg] = useState("");
 
   const t = T[lang];
+  const ar = lang === "ar";
 
   useEffect(() => {
     if (user) ensureAccount();
   }, [user, ensureAccount]);
 
-  function toggleLang() {
-    const next: Lang = lang === "en" ? "ar" : "en";
-    setLang(next);
-    setStyle(next === "ar" ? "arabic" : "normal");
-    setOutput("");
-    setError("");
-  }
+  const words = countWords(text);
+  const limit = account && account.plan !== "free" ? PAID_LIMIT : FREE_LIMIT;
+  const tooLong = words > limit;
+
+  const pieces = useMemo(() => (output ? markChanges(source, output) : []), [source, output]);
+  const facts = useMemo(() => (output ? checkFacts(source, output) : null), [source, output]);
+  const changedPct = useMemo(() => {
+    const w = pieces.filter((p) => p.text.trim());
+    return w.length ? Math.round((100 * w.filter((p) => p.changed).length) / w.length) : 0;
+  }, [pieces]);
 
   function errMsg(e: unknown) {
     if (e instanceof ConvexError) return String(e.data);
-    if (e instanceof Error && e.message) return e.message;
+    if (e instanceof Error && e.message && !/fetch|network|Server Error/i.test(e.message)) return e.message;
     return t.error;
   }
 
-  const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
-
-  async function onHumanize() {
+  async function onRewrite() {
+    if (!text.trim() || busy || tooLong) return;
     setError("");
-    setOutput("");
     setBusy(true);
+    setSlow(false);
+    const slowTimer = setTimeout(() => setSlow(true), 8000);
+    const style = ar ? "arabic" : mode;
     try {
-      const chosen = lang === "ar" ? "arabic" : style;
       if (user) {
-        const res = await humanize({ text, style: chosen, typoLevel: lang === "ar" ? 0 : typo });
+        const res = await humanize({ text, style });
         setOutput(res.result);
       } else {
         const r = await fetch("/api/guest-humanize", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text, style: chosen, typoLevel: lang === "ar" ? 0 : typo }),
+          body: JSON.stringify({ text, style }),
         });
         const data = await r.json();
         if (!r.ok) throw new Error(data.error);
         setOutput(data.result);
         setGuestLeft(data.remaining);
       }
+      setSource(text);
     } catch (e) {
       setError(errMsg(e));
     } finally {
+      clearTimeout(slowTimer);
       setBusy(false);
+      setSlow(false);
+    }
+  }
+
+  async function onCopy() {
+    try {
+      await navigator.clipboard.writeText(output);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked: user can still select the text */
     }
   }
 
@@ -129,131 +252,390 @@ export default function Home() {
     setCodeMsg("");
     try {
       const res = await redeemCode({ code });
-      setCodeMsg(`✅ ${t.added.replace("{n}", String(res.added))}`);
+      setCodeMsg(t.codeAdded(res.added));
       setCode("");
     } catch (e) {
-      setCodeMsg(`❌ ${errMsg(e)}`);
+      setCodeMsg(errMsg(e));
     }
   }
 
-  const box = { padding: 10, border: "1px solid #999", borderRadius: 8 } as const;
-  const btn = { padding: "10px 18px", background: "#111", color: "#fff", borderRadius: 8 } as const;
+  const paneText = ar ? "font-arabic text-[19px] leading-[1.9]" : "font-serif text-[18px] leading-[1.7]";
+  const signIn = () => authClient.signIn.social({ provider: "google" });
 
   return (
-    <main
-      dir={lang === "ar" ? "rtl" : "ltr"}
-      lang={lang}
-      style={{ padding: 40, fontFamily: "sans-serif", maxWidth: 1100 }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-        <h1 style={{ fontSize: 28 }}>{t.title}</h1>
-        <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-          <Link href="/developers" style={{ textDecoration: "underline" }}>
-            API
+    <div dir={ar ? "rtl" : "ltr"} lang={lang} className={ar ? "font-arabic" : ""}>
+      <CheckoutNotice lang={lang} />
+
+      {/* Header */}
+      <header className="border-b border-rule bg-sheet">
+        <div className="mx-auto flex max-w-6xl items-center gap-6 px-5 py-3.5">
+          <Link href="/" className="flex items-baseline gap-2 text-ink">
+            <Wordmark ar={ar} />
           </Link>
-          <button onClick={toggleLang} style={{ ...box, background: "#fff" }}>
-            {t.switch}
-          </button>
+          <nav className="hidden items-center gap-5 text-sm text-muted md:flex">
+            <a href="#how" className="hover:text-ink">{t.nav.how}</a>
+            <a href="#pricing" className="hover:text-ink">{t.nav.pricing}</a>
+            <Link href="/developers" className="hover:text-ink">{t.nav.api}</Link>
+            <a href="#faq" className="hover:text-ink">{t.nav.faq}</a>
+          </nav>
+          <div className="ms-auto flex items-center gap-3 text-sm">
+            <button
+              onClick={() => {
+                setLang(ar ? "en" : "ar");
+                setOutput("");
+                setError("");
+              }}
+              className="rounded px-2 py-1 text-muted hover:text-ink"
+              lang={ar ? "en" : "ar"}
+            >
+              {t.switchLang}
+            </button>
+            {user ? (
+              <>
+                {account && (
+                  <span className="hidden rounded-full bg-paper px-3 py-1 text-muted sm:inline">
+                    {t.left(account.wordsLeft)}
+                  </span>
+                )}
+                <button onClick={() => authClient.signOut()} className="text-muted hover:text-ink">
+                  {t.signOut}
+                </button>
+              </>
+            ) : (
+              user === null && (
+                <button
+                  onClick={signIn}
+                  className="rounded-md border border-rule bg-sheet px-3 py-1.5 font-semibold text-ink hover:border-ink"
+                >
+                  {t.signIn}
+                </button>
+              )
+            )}
+          </div>
         </div>
-      </div>
+      </header>
 
-      {user === undefined && <p>{t.loading}</p>}
+      <main>
+        {/* Hero + tool */}
+        <section className="mx-auto max-w-6xl px-5 pt-10 pb-16 md:pt-14">
+          <h1
+            className={`max-w-3xl text-balance text-ink ${
+              ar ? "text-[34px] leading-[1.4] md:text-[44px]" : "font-serif text-[38px] leading-[1.08] tracking-[-0.01em] md:text-[54px]"
+            }`}
+          >
+            {t.headline}
+          </h1>
+          <p className="mt-4 max-w-2xl text-[17px] text-muted">{t.sub}</p>
 
-      {user === null && (
-        <button onClick={() => authClient.signIn.social({ provider: "google" })} style={btn}>
-          {t.google}
-        </button>
-      )}
-
-      {user !== undefined && (
-        <div>
-          <p>
-            {user
-              ? <>✅ {user.email} · {t.wordsLeft}: <b>{account ? account.wordsLeft : "…"}</b></>
-              : <>{t.wordsLeft}: <b>{guestLeft ?? 60}</b></>}
-          </p>
-
-          {lang === "en" && (
-            <div style={{ display: "flex", gap: 8, margin: "20px 0", flexWrap: "wrap" }}>
-              {EN_STYLES.map((s) => (
+          {/* Mode picker (Arabic has a single beta mode) */}
+          <div className="mt-8 flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Mode">
+            {ar ? (
+              <span className="inline-flex items-center gap-2 rounded-md border border-ink bg-sheet px-3 py-1.5 text-sm font-semibold">
+                العربية <span className="rounded bg-mark px-1.5 text-xs text-ink">{t.beta}</span>
+              </span>
+            ) : (
+              MODES.map((m) => (
                 <button
-                  key={s.id}
-                  onClick={() => setStyle(s.id)}
-                  style={{
-                    ...box,
-                    background: style === s.id ? "#111" : "#fff",
-                    color: style === s.id ? "#fff" : "#111",
-                  }}
+                  key={m}
+                  role="radio"
+                  aria-checked={mode === m}
+                  title={t.modeHelp[m]}
+                  onClick={() => setMode(m)}
+                  className={`rounded-md border px-3 py-1.5 text-sm transition-colors ${
+                    mode === m
+                      ? "border-ink bg-ink font-semibold text-white"
+                      : "border-rule bg-sheet text-ink hover:border-ink"
+                  }`}
                 >
-                  {s.label}
+                  {t.modes[m]}
                 </button>
-              ))}
-            </div>
-          )}
-          {lang === "en" && (
-            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 20 }}>
-              <span>Typos:</span>
-              {[0, 10, 20, 30].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setTypo(n)}
-                  style={{ ...box, background: typo === n ? "#111" : "#fff", color: typo === n ? "#fff" : "#111" }}
-                >
-                  {n === 0 ? "Off" : `${n}%`}
-                </button>
-              ))}
-            </div>
-          )}
-          {lang === "ar" && <div style={{ margin: "20px 0" }} />}
+              ))
+            )}
+            {!ar && <span className="ms-1 text-sm text-muted">{t.modeHelp[mode]}</span>}
+          </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-            <div>
+          {/* Editor */}
+          <div className="mt-4 grid overflow-hidden rounded-lg border border-rule bg-sheet shadow-[0_1px_0_rgba(24,33,47,0.04),0_12px_32px_-18px_rgba(24,33,47,0.25)] md:grid-cols-2">
+            {/* Input */}
+            <div className="flex min-h-[380px] flex-col border-b border-rule md:border-b-0 md:border-e">
+              <div className="flex items-center justify-between px-5 pt-4 text-sm">
+                <span className="font-semibold">{t.yourText}</span>
+                {text && (
+                  <button
+                    onClick={() => {
+                      setText("");
+                      setOutput("");
+                      setError("");
+                    }}
+                    className="text-muted hover:text-ink"
+                  >
+                    {t.clear}
+                  </button>
+                )}
+              </div>
+              <label htmlFor="src" className="sr-only">{t.yourText}</label>
               <textarea
+                id="src"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder={t.paste}
-                rows={14}
-                style={{ ...box, width: "100%" }}
-                dir="auto"
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") onRewrite();
+                }}
+                placeholder={t.placeholder}
+                className={`flex-1 resize-none bg-transparent px-5 py-3 text-ink outline-none focus-visible:outline-none focus-visible:bg-pencil/[0.02] placeholder:text-muted/70 ${paneText}`}
               />
-              <p style={{ color: "#666" }}>
-                {wordCount} {t.words}
-              </p>
-              <button onClick={onHumanize} disabled={busy || wordCount === 0} style={btn}>
-                {busy ? t.humanizing : t.humanize}
-              </button>
-              {error && <p style={{ color: "crimson" }}>❌ {error}</p>}
-            </div>
-            <div>
-              <textarea
-                value={output}
-                readOnly
-                placeholder={t.resultHere}
-                rows={14}
-                style={{ ...box, width: "100%", background: "#f7f7f7" }}
-                dir="auto"
-              />
-              {output && (
-                <button onClick={() => navigator.clipboard.writeText(output)} style={btn}>
-                  {t.copy}
+              <div className="flex flex-wrap items-center gap-3 border-t border-rule px-5 py-3">
+                <span className={`text-sm ${tooLong ? "font-semibold text-alert" : "text-muted"}`}>
+                  {tooLong ? t.tooLong(limit) : t.words(words)}
+                </span>
+                <button
+                  onClick={onRewrite}
+                  disabled={!text.trim() || busy || tooLong}
+                  className="ms-auto inline-flex items-center gap-2 rounded-md bg-pencil px-5 py-2.5 text-sm font-semibold text-white hover:bg-pencil-dark disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {busy && <span className="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
+                  {busy ? t.working : t.go}
                 </button>
+              </div>
+            </div>
+
+            {/* Output */}
+            <div className="flex min-h-[380px] flex-col bg-[#fbfcfd]">
+              <div className="flex items-center justify-between gap-3 px-5 pt-4 text-sm">
+                <span className="font-semibold">{t.result}</span>
+                {output && (
+                  <div className="flex items-center gap-4">
+                    <label className="flex cursor-pointer items-center gap-1.5 text-muted">
+                      <input
+                        type="checkbox"
+                        checked={showChanges}
+                        onChange={(e) => setShowChanges(e.target.checked)}
+                        className="accent-pencil"
+                      />
+                      {t.showChanges}
+                    </label>
+                    <button onClick={onCopy} className="font-semibold text-pencil hover:text-pencil-dark">
+                      {copied ? t.copied : t.copy}
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div
+                className={`flex-1 whitespace-pre-wrap px-5 py-3 ${paneText} ${output ? "text-ink" : "text-muted/80"}`}
+                aria-live="polite"
+              >
+                {busy && !output ? (
+                  <span className="text-muted">{slow ? t.slow : t.working}</span>
+                ) : output ? (
+                  showChanges ? (
+                    pieces.map((p, i) => (p.changed ? <mark key={i} className="changed text-ink">{p.text}</mark> : <span key={i}>{p.text}</span>))
+                  ) : (
+                    output
+                  )
+                ) : (
+                  <span className="text-[16px] font-sans">{t.empty}</span>
+                )}
+              </div>
+              {output && facts && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-rule px-5 py-3 text-sm">
+                  {facts.total === 0 ? (
+                    <span className="text-muted">{t.noFacts}</span>
+                  ) : facts.missing.length === 0 ? (
+                    <span className="flex items-center gap-1.5 font-semibold text-kept">
+                      <Check /> {t.factsOk(facts.total)}
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-alert">{t.factsMiss(facts.missing.slice(0, 6))}</span>
+                  )}
+                  <span className="text-muted">{t.changedPct(changedPct)}</span>
+                </div>
               )}
             </div>
           </div>
 
-          {user && <Billing lang={lang} plan={account?.plan ?? "free"} />}
-
-          <div style={{ display: "flex", gap: 8, marginTop: 30 }}>
-            <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={t.enterCode} style={box} />
-            <button onClick={onRedeem} style={btn}>{t.redeem}</button>
+          {/* Status line under the editor */}
+          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted">
+            {error ? (
+              <span role="alert" className="font-semibold text-alert">{error}</span>
+            ) : user ? (
+              account && <span>{t.left(account.wordsLeft)} · {t.perRequest(limit)}</span>
+            ) : (
+              user === null && (
+                <span>
+                  {guestLeft !== null ? t.guestLeft(guestLeft) : t.guestStart}{" "}
+                  <button onClick={signIn} className="font-semibold text-pencil underline-offset-2 hover:underline">
+                    {t.signIn}
+                  </button>
+                </span>
+              )
+            )}
           </div>
-          {codeMsg && <p>{codeMsg}</p>}
+        </section>
 
-          {user && <button onClick={() => authClient.signOut()} style={{ ...box, marginTop: 20, background: "#fff" }}>
-            {t.signOut}
-          </button>}
+        {/* How it works */}
+        <section id="how" className="border-t border-rule bg-sheet">
+          <div className="mx-auto max-w-6xl px-5 py-16">
+            <h2 className={`text-ink ${ar ? "text-3xl" : "font-serif text-[34px] leading-tight"}`}>{t.howTitle}</h2>
+            <ol className="mt-8 grid gap-10 md:grid-cols-3">
+              {t.how.map(([title, body], i) => (
+                <li key={title} className="border-t-2 border-ink pt-4">
+                  <div className="flex items-baseline gap-3">
+                    <span className={`text-2xl text-muted ${ar ? "" : "font-serif italic"}`}>{i + 1}</span>
+                    <h3 className="text-lg font-semibold">{title}</h3>
+                  </div>
+                  <p className="mt-2 text-muted">{body}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* Pricing */}
+        <section id="pricing" className="border-t border-rule">
+          <div className="mx-auto max-w-6xl px-5 py-16">
+            <h2 className={`text-ink ${ar ? "text-3xl" : "font-serif text-[34px] leading-tight"}`}>{t.pricingTitle}</h2>
+            <p className="mt-2 text-muted">{t.pricingSub}</p>
+
+            <div className="mt-8 grid overflow-hidden rounded-lg border border-rule bg-sheet md:grid-cols-3">
+              {(["free", "trial", "pro"] as const).map((key) => {
+                const p = t.plans[key];
+                const featured = key === "pro";
+                return (
+                  <div
+                    key={key}
+                    className={`flex flex-col p-6 ${key !== "pro" ? "border-b border-rule md:border-b-0 md:border-e" : ""} ${
+                      featured ? "bg-ink text-white" : ""
+                    }`}
+                  >
+                    <h3 className="text-base font-semibold">{p.name}</h3>
+                    <p className="mt-3 flex items-baseline gap-1">
+                      <span className={`text-4xl ${ar ? "" : "font-serif"}`}>{p.price}</span>
+                      {p.per && <span className={featured ? "text-white/70" : "text-muted"}>{p.per}</span>}
+                    </p>
+                    <ul className={`mt-5 flex-1 space-y-2 text-[15px] ${featured ? "text-white/85" : "text-muted"}`}>
+                      {p.lines.map((l) => (
+                        <li key={l} className="flex gap-2">
+                          <Check className={featured ? "mt-1 text-mark" : "mt-1 text-kept"} />
+                          <span>{l}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-6">
+                      {key === "free" ? (
+                        <a
+                          href="#src"
+                          className="inline-flex w-full items-center justify-center rounded-md border border-rule px-4 py-2.5 text-sm font-semibold hover:border-ink"
+                        >
+                          {t.freeCta}
+                        </a>
+                      ) : user && account ? (
+                        <div className={featured ? "[&_.text-muted]:text-white/70 [&_.text-kept]:text-mark" : ""}>
+                          <Billing lang={lang} plan={account.plan} column={key} />
+                        </div>
+                      ) : (
+                        <button
+                          onClick={signIn}
+                          className={`inline-flex w-full items-center justify-center rounded-md px-4 py-2.5 text-sm font-semibold ${
+                            featured ? "bg-white text-ink hover:bg-paper" : "bg-pencil text-white hover:bg-pencil-dark"
+                          }`}
+                        >
+                          {t.signInToBuy}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {user && (
+              <form
+                className="mt-6 flex flex-wrap items-center gap-2 text-sm"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (code.trim()) onRedeem();
+                }}
+              >
+                <label htmlFor="code" className="text-muted">{t.codeLabel}</label>
+                <input
+                  id="code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  className="w-40 rounded-md border border-rule bg-sheet px-3 py-1.5 uppercase outline-none focus:border-ink"
+                  dir="ltr"
+                />
+                <button className="rounded-md border border-rule bg-sheet px-3 py-1.5 font-semibold hover:border-ink">
+                  {t.codeApply}
+                </button>
+                {codeMsg && <span role="status">{codeMsg}</span>}
+              </form>
+            )}
+          </div>
+        </section>
+
+        {/* API */}
+        <section className="border-t border-rule bg-ink text-white">
+          <div className="mx-auto grid max-w-6xl items-center gap-10 px-5 py-16 md:grid-cols-2">
+            <div>
+              <h2 className={`${ar ? "text-3xl" : "font-serif text-[34px] leading-tight"}`}>{t.apiTitle}</h2>
+              <p className="mt-3 max-w-md text-white/75">{t.apiSub}</p>
+              <Link
+                href="/developers"
+                className="mt-6 inline-flex rounded-md bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-paper"
+              >
+                {t.apiCta}
+              </Link>
+            </div>
+            <pre
+              dir="ltr"
+              className="overflow-x-auto rounded-lg border border-white/15 bg-black/25 p-5 text-left font-mono text-[13px] leading-relaxed text-white/90"
+            >
+{`curl https://thehumantext.com/v1/humanize \\
+  -H "Authorization: Bearer tht_…" \\
+  -H "Content-Type: application/json" \\
+  -d '{"text": "Your draft…", "style": "standard"}'
+
+{ "text": "The rewrite…",
+  "words_used": 212,
+  "words_left": 19788 }`}
+            </pre>
+          </div>
+        </section>
+
+        {/* FAQ */}
+        <section id="faq" className="border-t border-rule bg-sheet">
+          <div className="mx-auto max-w-3xl px-5 py-16">
+            <h2 className={`text-ink ${ar ? "text-3xl" : "font-serif text-[34px] leading-tight"}`}>{t.faqTitle}</h2>
+            <div className="mt-6 divide-y divide-rule border-y border-rule">
+              {t.faq.map(([q, a]) => (
+                <details key={q} className="group py-4">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-semibold">
+                    {q}
+                    <span className="text-xl text-muted transition-transform group-open:rotate-45">+</span>
+                  </summary>
+                  <p className="mt-2 text-muted">{a}</p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-rule">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-5 py-8 text-sm text-muted">
+          <span className="font-semibold text-ink">{t.footer}</span>
+          <span>{t.privacy}</span>
+          <Link href="/developers" className="ms-auto hover:text-ink">{t.nav.api}</Link>
         </div>
-      )}
-    </main>
+      </footer>
+    </div>
+  );
+}
+
+function Check({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={`size-4 shrink-0 ${className}`} fill="none" stroke="currentColor" strokeWidth="2.2">
+      <path d="M3 8.5l3.2 3L13 4.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
