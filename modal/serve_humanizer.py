@@ -27,7 +27,9 @@ import modal
 
 MODEL = "AAYHtech/humanizer"
 MODEL_REVISION = os.environ.get("MODEL_REVISION", "main")   # or a tag like "v3"
-GPU = "L4"            # 24 GB: fits the 7B model in 16-bit
+# First choice L4 (cheapest, 24 GB). If Modal has none free, it uses the next one
+# instead of making users wait in a queue. All three fit the 7B model.
+GPU = ["L4", "A10G", "L40S"]
 # 0 = scale to zero when idle (cheapest; the first request after a quiet period waits
 # for the GPU to start). 1 = always one GPU ready (fast for every user; you pay 24/7).
 MIN_CONTAINERS = int(os.environ.get("MIN_CONTAINERS", "0"))
