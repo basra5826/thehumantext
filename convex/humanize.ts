@@ -131,7 +131,7 @@ async function callModel(text: string, style: string) {
     ],
     temperature: 0.7,
     top_p: 0.9,
-    max_tokens: Math.min(1500, words * 3 + 100),
+    max_tokens: Math.min(1200, Math.ceil(words * 1.8) + 40),
   });
 
   // The GPU may be waking up (cold start), so retry a few times before giving up.
@@ -167,14 +167,68 @@ async function callModel(text: string, style: string) {
   throw new Error(lastErr || "Model unavailable");
 }
 
+// A short line with no ending punctuation ("Introduction", "Conclusion") is a heading:
+// keep it as written instead of letting the model merge it into the paragraph.
+function isHeading(line: string) {
+  const t = line.trim();
+  return t.length > 0 && countWords(t) <= 8 && !/[.!?؟:;,"'”’)]$/.test(t);
+}
+
+// The model must not add sentences. Cut anything well past the input's length,
+// ending on a full sentence where possible.
+function capLength(input: string, output: string) {
+  const limit = Math.ceil(countWords(input) * 1.3) + 5;
+  if (countWords(output) <= limit) return output;
+  const sentences = output.match(/[^.!?؟]+[.!?؟]+["'”’)]?\s*/g) ?? [output];
+  let kept = "";
+  for (const sen of sentences) {
+    if (countWords(kept + sen) > limit) break;
+    kept += sen;
+  }
+  return (kept || output.split(/\s+/).slice(0, limit).join(" ")).trim();
+}
+
 async function humanizeText(text: string, style: string) {
-  const pieces = chunkText(text, MODEL_CHUNK_WORDS);
-  const outs = await Promise.all(pieces.map((p) => callModel(p, style)));
+  // Split into headings (kept) and body paragraphs (rewritten)
+  const parts: { heading: boolean; text: string }[] = [];
+  for (const block of text.split(/\n\s*\n/)) {
+    let body: string[] = [];
+    const flush = () => {
+      if (body.length) parts.push({ heading: false, text: body.join(" ") });
+      body = [];
+    };
+    for (const line of block.split("\n")) {
+      if (!line.trim()) continue;
+      if (isHeading(line)) {
+        flush();
+        parts.push({ heading: true, text: line.trim() });
+      } else body.push(line.trim());
+    }
+    flush();
+  }
+
+  const jobs = parts.map(async (part) => {
+    if (part.heading) return { text: part.text, inputTokens: 0, outputTokens: 0 };
+    const pieces = chunkText(part.text, MODEL_CHUNK_WORDS);
+    const outs = await Promise.all(pieces.map((p) => callModel(p, style)));
+    return {
+      text: pieces.map((p, i) => capLength(p, outs[i].result)).join(" "),
+      inputTokens: outs.reduce((n, o) => n + o.inputTokens, 0),
+      outputTokens: outs.reduce((n, o) => n + o.outputTokens, 0),
+    };
+  });
+  const done = await Promise.all(jobs);
+  // Headings go on their own line directly above their paragraph
+  let result = "";
+  done.forEach((d, i) => {
+    if (i > 0) result += parts[i - 1].heading ? "\n" : "\n\n";
+    result += d.text;
+  });
   return {
-    result: outs.map((o) => o.result).join("\n\n"),
+    result,
     engine: "own" as const,
-    inputTokens: outs.reduce((s, o) => s + o.inputTokens, 0),
-    outputTokens: outs.reduce((s, o) => s + o.outputTokens, 0),
+    inputTokens: done.reduce((n, d) => n + d.inputTokens, 0),
+    outputTokens: done.reduce((n, d) => n + d.outputTokens, 0),
   };
 }
 
