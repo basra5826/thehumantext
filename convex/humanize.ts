@@ -205,7 +205,8 @@ async function callModel(text: string, style: string) {
         const candidates = (data.choices ?? [])
           .map((c) => (c.message?.content ?? "").trim())
           .filter(Boolean)
-          .map((c) => capLength(text, c));
+          // each piece is one paragraph: keep the model from splitting it into one-line paragraphs
+          .map((c) => capLength(text, c.replace(/\s*\n+\s*/g, " ")));
         if (!candidates.length) throw new Error("Empty response from model");
         return {
           result: pickBest(text, candidates),
