@@ -169,6 +169,15 @@ function pickBest(src: string, candidates: string[]) {
   return scored[0].c;
 }
 
+/** Remove heading-like lines ("Professional career") that the model added but the input doesn't have. */
+function dropInventedHeadings(input: string, output: string) {
+  const low = input.toLowerCase();
+  return output
+    .split("\n")
+    .filter((line) => !(isHeading(line) && !low.includes(line.trim().toLowerCase())))
+    .join("\n");
+}
+
 async function callModel(text: string, style: string) {
   const base = process.env.MODAL_HUMANIZER_URL?.replace(/\/+$/, "");
   const key = process.env.MODAL_HUMANIZER_KEY;
@@ -206,7 +215,7 @@ async function callModel(text: string, style: string) {
           .map((c) => (c.message?.content ?? "").trim())
           .filter(Boolean)
           // each piece is one paragraph: keep the model from splitting it into one-line paragraphs
-          .map((c) => capLength(text, c.replace(/\s*\n+\s*/g, " ")));
+          .map((c) => capLength(text, dropInventedHeadings(text, c).replace(/\s*\n+\s*/g, " ")));
         if (!candidates.length) throw new Error("Empty response from model");
         return {
           result: pickBest(text, candidates),
