@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
 import { Billing, CheckoutNotice } from "./Billing";
-import { checkFacts, countWords, markChanges } from "@/lib/textCheck";
+import { checkFacts, countWords, markChanges, sentenceRhythm } from "@/lib/textCheck";
 import { Wordmark } from "./Wordmark";
 
 type Lang = "en" | "ar";
@@ -42,6 +42,22 @@ const T = {
     clear: "Clear",
     copy: "Copy",
     copied: "Copied",
+    paste: "Paste",
+    tryLabel: "Or try an example:",
+    samples: [
+      ["ChatGPT essay", "In today's rapidly evolving world, technology plays a pivotal role in shaping education. Moreover, digital tools have transformed the way students learn, offering unprecedented access to information. Additionally, online platforms foster collaboration and creativity. Ultimately, embracing technology in classrooms is essential for preparing students to thrive in an increasingly interconnected global society."],
+      ["Cold email", "I hope this email finds you well. I am reaching out to introduce our innovative platform, which helps businesses streamline their operations and boost productivity. Our solution leverages cutting-edge technology to deliver seamless results. I would love the opportunity to schedule a brief call to explore how we can support your goals."],
+      ["Blog intro", "Are you looking to elevate your morning routine? In this comprehensive guide, we will delve into the essential habits that can transform your day. From mindful breathing to a nutritious breakfast, each step plays a crucial role in boosting your energy and focus. Let's explore these game-changing strategies together."],
+    ] as [string, string][],
+    again: "Try again",
+    againHelp: "Rewrite the same text again. Uses words from your balance.",
+    was: "Was:",
+    added: "Added",
+    rhythm: "Sentence rhythm",
+    before: "Before",
+    after: "After",
+    rhythmNote: (v: number) =>
+      v >= 0.5 ? "varied, like human writing" : v >= 0.35 ? "somewhat varied" : "even, like most AI drafts",
     showChanges: "Highlight changes",
     factsOk: (n: number) => `All ${n} names and numbers kept`,
     factsMiss: (m: string[]) => `Check these, they may have changed: ${m.join(", ")}`,
@@ -112,6 +128,18 @@ const T = {
     clear: "مسح",
     copy: "نسخ",
     copied: "تم النسخ",
+    paste: "لصق",
+    tryLabel: "",
+    samples: [] as [string, string][],
+    again: "أعد المحاولة",
+    againHelp: "أعد صياغة النص نفسه مرة أخرى. تُخصم الكلمات من رصيدك.",
+    was: "كان:",
+    added: "مُضاف",
+    rhythm: "إيقاع الجمل",
+    before: "قبل",
+    after: "بعد",
+    rhythmNote: (v: number) =>
+      v >= 0.5 ? "متنوع مثل الكتابة البشرية" : v >= 0.35 ? "متنوع إلى حد ما" : "متساوٍ مثل أغلب نصوص الذكاء الاصطناعي",
     showChanges: "تمييز التغييرات",
     factsOk: (n: number) => `تم الحفاظ على جميع الأسماء والأرقام (${n})`,
     factsMiss: (m: string[]) => `راجع هذه، ربما تغيّرت: ${m.join("، ")}`,
@@ -181,6 +209,11 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [code, setCode] = useState("");
   const [codeMsg, setCodeMsg] = useState("");
+  const isMac = useSyncExternalStore(
+    () => () => {},
+    () => /Mac|iPhone|iPad/.test(navigator.userAgent),
+    () => true
+  );
 
   const t = T[lang];
   const ar = lang === "ar";
@@ -196,9 +229,22 @@ export default function Home() {
   const pieces = useMemo(() => (output ? markChanges(source, output) : []), [source, output]);
   const facts = useMemo(() => (output ? checkFacts(source, output) : null), [source, output]);
   const changedPct = useMemo(() => {
-    const w = pieces.filter((p) => p.text.trim());
-    return w.length ? Math.round((100 * w.filter((p) => p.changed).length) / w.length) : 0;
+    const words = pieces.flatMap((p) => p.text.split(/\s+/).filter(Boolean).map(() => p.changed));
+    return words.length ? Math.round((100 * words.filter(Boolean).length) / words.length) : 0;
   }, [pieces]);
+  const rhythm = useMemo(
+    () => (output ? { before: sentenceRhythm(source), after: sentenceRhythm(output) } : null),
+    [source, output]
+  );
+
+  async function onPaste() {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip) setText(clip);
+    } catch {
+      document.getElementById("src")?.focus(); // permission refused: let them paste by hand
+    }
+  }
 
   function errMsg(e: unknown) {
     if (e instanceof ConvexError) return String(e.data);
@@ -360,7 +406,7 @@ export default function Home() {
             <div className="flex min-h-[380px] flex-col border-b border-rule md:border-b-0 md:border-e">
               <div className="flex items-center justify-between px-5 pt-4 text-sm">
                 <span className="font-semibold">{t.yourText}</span>
-                {text && (
+                {text ? (
                   <button
                     onClick={() => {
                       setText("");
@@ -370,6 +416,10 @@ export default function Home() {
                     className="text-muted hover:text-ink"
                   >
                     {t.clear}
+                  </button>
+                ) : (
+                  <button onClick={onPaste} className="inline-flex items-center gap-1.5 font-semibold text-pencil hover:text-pencil-dark">
+                    <ClipboardIcon /> {t.paste}
                   </button>
                 )}
               </div>
@@ -384,6 +434,20 @@ export default function Home() {
                 placeholder={t.placeholder}
                 className={`flex-1 resize-none bg-transparent px-5 py-3 text-ink outline-none focus-visible:outline-none focus-visible:bg-pencil/[0.02] placeholder:text-muted/70 ${paneText}`}
               />
+              {!text && t.samples.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 px-5 pb-4 text-sm">
+                  <span className="text-muted">{t.tryLabel}</span>
+                  {t.samples.map(([label, sample]) => (
+                    <button
+                      key={label}
+                      onClick={() => setText(sample)}
+                      className="rounded-full border border-rule px-3 py-1 text-ink hover:border-ink"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-3 border-t border-rule px-5 py-3">
                 <span className={`text-sm ${tooLong ? "font-semibold text-alert" : "text-muted"}`}>
                   {tooLong ? t.tooLong(limit) : t.words(words)}
@@ -391,10 +455,15 @@ export default function Home() {
                 <button
                   onClick={onRewrite}
                   disabled={!text.trim() || busy || tooLong}
-                  className="ms-auto inline-flex items-center gap-2 rounded-md bg-pencil px-5 py-2.5 text-sm font-semibold text-white hover:bg-pencil-dark disabled:cursor-not-allowed disabled:opacity-50"
+                  className="ms-auto inline-flex items-center gap-2 rounded-md bg-pencil px-5 py-2.5 text-sm font-semibold text-white hover:bg-pencil-dark disabled:cursor-not-allowed disabled:bg-rule disabled:text-muted [&:disabled_kbd]:bg-black/5 [&:disabled_kbd]:text-muted"
                 >
                   {busy && <span className="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
                   {busy ? t.working : t.go}
+                  {!busy && (
+                    <kbd dir="ltr" className="hidden rounded bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-medium text-white/80 md:inline">
+                      {isMac ? "⌘ ↵" : "Ctrl ↵"}
+                    </kbd>
+                  )}
                 </button>
               </div>
             </div>
@@ -414,6 +483,16 @@ export default function Home() {
                       />
                       {t.showChanges}
                     </label>
+                    {text === source && (
+                      <button
+                        onClick={onRewrite}
+                        disabled={busy}
+                        title={t.againHelp}
+                        className="text-muted hover:text-ink disabled:opacity-50"
+                      >
+                        {t.again}
+                      </button>
+                    )}
                     <button onClick={onCopy} className="font-semibold text-pencil hover:text-pencil-dark">
                       {copied ? t.copied : t.copy}
                     </button>
@@ -428,7 +507,20 @@ export default function Home() {
                   <span className="text-muted">{slow ? t.slow : t.working}</span>
                 ) : output ? (
                   showChanges ? (
-                    pieces.map((p, i) => (p.changed ? <mark key={i} className="changed text-ink">{p.text}</mark> : <span key={i}>{p.text}</span>))
+                    pieces.map((p, i) =>
+                      p.changed ? (
+                        <mark
+                          key={i}
+                          tabIndex={0}
+                          data-was={p.was ? `${t.was} ${p.was}` : t.added}
+                          className="changed text-ink"
+                        >
+                          {p.text}
+                        </mark>
+                      ) : (
+                        <span key={i}>{p.text}</span>
+                      )
+                    )
                   ) : (
                     output
                   )
@@ -448,6 +540,33 @@ export default function Home() {
                     <span className="font-semibold text-alert">{t.factsMiss(facts.missing.slice(0, 6))}</span>
                   )}
                   <span className="text-muted">{t.changedPct(changedPct)}</span>
+                </div>
+              )}
+              {output && rhythm && rhythm.after.lengths.length > 1 && (
+                <div className="flex flex-wrap items-end gap-x-5 gap-y-2 border-t border-rule px-5 py-3 text-sm">
+                  <span className="text-muted">
+                    <span className="font-semibold text-ink">{t.rhythm}:</span> {t.rhythmNote(rhythm.after.variety)}
+                  </span>
+                  <div className="ms-auto flex items-end gap-4" dir="ltr">
+                    {(
+                      [
+                        [t.before, rhythm.before.lengths, "bg-muted/40"],
+                        [t.after, rhythm.after.lengths, "bg-ink"],
+                      ] as const
+                    ).map(([label, lengths, color]) => {
+                      const max = Math.max(...rhythm.before.lengths, ...rhythm.after.lengths, 1);
+                      return (
+                        <div key={label} className="flex items-end gap-1.5" aria-label={`${label}: ${lengths.join(", ")}`} role="img">
+                          <span className="text-xs text-muted">{label}</span>
+                          <div className="flex h-6 items-end gap-[2px]">
+                            {lengths.slice(0, 40).map((n, i) => (
+                              <span key={i} className={`w-[3px] rounded-sm ${color}`} style={{ height: `${Math.max(12, (100 * n) / max)}%` }} />
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -629,6 +748,15 @@ export default function Home() {
         </div>
       </footer>
     </div>
+  );
+}
+
+function ClipboardIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <rect x="3.5" y="3" width="9" height="11" rx="1.5" />
+      <path d="M6 3V2.5A.5.5 0 0 1 6.5 2h3a.5.5 0 0 1 .5.5V3" strokeLinecap="round" />
+    </svg>
   );
 }
 
