@@ -178,7 +178,7 @@ function dropInventedHeadings(input: string, output: string) {
     .join("\n");
 }
 
-async function callModel(text: string, style: string) {
+export async function callModel(text: string, style: string) {
   const base = process.env.MODAL_HUMANIZER_URL?.replace(/\/+$/, "");
   const key = process.env.MODAL_HUMANIZER_KEY;
   if (!base || !key) throw new Error("Missing MODAL_HUMANIZER_URL / MODAL_HUMANIZER_KEY");

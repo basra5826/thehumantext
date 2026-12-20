@@ -1,17 +1,8 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 import type { QueryCtx, MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { authComponent } from "./auth";
-
-// Old Claude Haiku prices. Only rows made before the switch to our own model
-// (engine missing or "claude") cost per token; our own model is paid as GPU time on Modal.
-const IN_PER_M = 0.1;
-const OUT_PER_M = 0.5;
-const cents = (rows: Doc<"usageLog">[]) =>
-  rows
-    .filter((r) => r.engine !== "own")
-    .reduce((s, r) => s + ((r.inputTokens * IN_PER_M + r.outputTokens * OUT_PER_M) / 1e6) * 100, 0);
 
 // Who is admin is decided only here on the server, from the ADMIN_EMAILS deployment
 // variable (comma separated). Set it with: npx convex env set ADMIN_EMAILS you@gmail.com
@@ -71,31 +62,67 @@ export const recentActions = query({
 });
 
 // ---------- Dashboard ----------
+const DAY = 86_400_000;
+
 export const stats = query({
   args: {},
   handler: async (ctx) => {
     await requireAdmin(ctx);
-    const day = new Date();
-    day.setUTCHours(0, 0, 0, 0);
-    const month = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1));
+    const now = Date.now();
+    const today = new Date(now);
+    today.setUTCHours(0, 0, 0, 0);
+    const t0 = today.getTime();
 
     const accounts = await ctx.db.query("accounts").collect();
-    const monthRows = await ctx.db
+    const rows = await ctx.db
       .query("usageLog")
-      .withIndex("by_createdAt", (q) => q.gte("createdAt", month.getTime()))
-      .collect();
-    const todayRows = monthRows.filter((r) => r.createdAt >= day.getTime());
+      .withIndex("by_createdAt", (q) => q.gte("createdAt", t0 - 29 * DAY))
+      .take(50_000);
+
+    const sum = (rs: Doc<"usageLog">[]) => ({ requests: rs.length, words: rs.reduce((n, r) => n + r.words, 0) });
+    const since = (ms: number) => rows.filter((r) => r.createdAt >= ms);
+    const kind = (r: Doc<"usageLog">) => (r.guestKey ? "guest" : r.source === "api" ? "api" : "web");
+
+    // last 14 days, oldest first
+    const daily = Array.from({ length: 14 }, (_, i) => {
+      const start = t0 - (13 - i) * DAY;
+      const rs = rows.filter((r) => r.createdAt >= start && r.createdAt < start + DAY);
+      return { day: start, ...sum(rs) };
+    });
+
+    const month = since(t0 - 29 * DAY);
+    const byUser = new Map<string, number>();
+    for (const r of month) if (r.userId) byUser.set(r.userId, (byUser.get(r.userId) ?? 0) + r.words);
+    const emailOf = new Map(accounts.map((a) => [a.userId, a.email ?? "(no email)"]));
+    const topUsers = [...byUser.entries()]
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, 5)
+      .map(([userId, words]) => ({ email: emailOf.get(userId) ?? "(deleted user)", words }));
+
+    const pro = accounts.filter((a) => a.plan === "pro" && a.subscriptionStatus === "active").length;
+    const trial = accounts.filter((a) => a.plan === "trial").length;
+    const keys = await ctx.db.query("apiKeys").collect();
+    const redemptions = await ctx.db.query("codeRedemptions").collect();
 
     return {
-      totalUsers: accounts.length,
-      newToday: accounts.filter((a) => a.createdAt >= day.getTime()).length,
-      paidUsers: accounts.filter((a) => a.plan !== "free").length,
-      requestsToday: todayRows.length,
-      guestRequestsToday: todayRows.filter((r) => r.guestKey).length,
-      wordsToday: todayRows.reduce((s, r) => s + r.words, 0),
-      wordsMonth: monthRows.reduce((s, r) => s + r.words, 0),
-      costTodayCents: Math.round(cents(todayRows) * 100) / 100,
-      costMonthCents: Math.round(cents(monthRows) * 100) / 100,
+      users: {
+        total: accounts.length,
+        newToday: accounts.filter((a) => a.createdAt >= t0).length,
+        new7: accounts.filter((a) => a.createdAt >= t0 - 6 * DAY).length,
+        banned: accounts.filter((a) => a.banned).length,
+        pro,
+        trial,
+      },
+      today: sum(since(t0)),
+      week: sum(since(t0 - 6 * DAY)),
+      month: sum(month),
+      split: (["web", "guest", "api"] as const).map((k) => ({ kind: k, ...sum(month.filter((r) => kind(r) === k)) })),
+      daily,
+      topUsers,
+      mrrCents: pro * 999, // $9.99 per active Pro subscription
+      apiKeys: keys.filter((k) => !k.revoked).length,
+      codeRedemptions30: redemptions.filter((r) => r.redeemedAt >= t0 - 29 * DAY).length,
+      modelConfigured: Boolean(process.env.MODAL_HUMANIZER_URL && process.env.MODAL_HUMANIZER_KEY),
     };
   },
 });
@@ -109,6 +136,7 @@ export const listCodes = query({
     const now = Date.now();
     return codes.map((c) => ({
       expired: c.expiresAt < now,
+      daysLeft: Math.ceil((c.expiresAt - now) / DAY),
       _id: c._id,
       code: c.code,
       bonusWords: c.bonusWords,
@@ -181,23 +209,39 @@ export const deleteCode = mutation({
 
 // ---------- Users ----------
 export const listUsers = query({
-  args: { search: v.string() },
-  handler: async (ctx, { search }) => {
+  args: { search: v.string(), plan: v.optional(v.string()) },
+  handler: async (ctx, { search, plan }) => {
     await requireAdmin(ctx);
     const s = search.trim().toLowerCase();
-    const all = await ctx.db.query("accounts").order("desc").take(1000);
-    return all
+    const all = await ctx.db.query("accounts").order("desc").take(2000);
+    const found = all
       .filter((a) => !s || (a.email ?? "").toLowerCase().includes(s))
-      .slice(0, 50)
-      .map((a) => ({
-        _id: a._id,
-        email: a.email ?? "(no email)",
-        wordsLeft: a.wordsLeft,
-        plan: a.plan,
-        isAdmin: isAdminEmail(a.email, true),
-        banned: a.banned,
-        createdAt: a.createdAt,
-      }));
+      .filter((a) => !plan || plan === "all" || (plan === "banned" ? a.banned : a.plan === plan))
+      .slice(0, 50);
+    const monthAgo = Date.now() - 30 * DAY;
+    return await Promise.all(
+      found.map(async (a) => {
+        const recent = await ctx.db
+          .query("usageLog")
+          .withIndex("by_userId", (q) => q.eq("userId", a.userId))
+          .order("desc")
+          .take(500);
+        const month = recent.filter((r) => r.createdAt >= monthAgo);
+        return {
+          _id: a._id,
+          email: a.email ?? "(no email)",
+          wordsLeft: a.wordsLeft,
+          plan: a.plan,
+          subscriptionStatus: a.subscriptionStatus ?? null,
+          isAdmin: isAdminEmail(a.email, true),
+          banned: a.banned,
+          createdAt: a.createdAt,
+          lastActive: recent[0]?.createdAt ?? null,
+          requests30: month.length,
+          words30: month.reduce((n, r) => n + r.words, 0),
+        };
+      })
+    );
   },
 });
 
@@ -243,16 +287,12 @@ export const updateSettings = mutation({
     signupBonusWords: v.number(),
     maxWordsPerRequest: v.number(),
     humanizeEnabled: v.boolean(),
-    detectEnabled: v.boolean(),
-    citeEnabled: v.boolean(),
-    dailySpendCapCents: v.number(),
   },
   handler: async (ctx, s) => {
     const admin = await requireAdmin(ctx);
     int(s.guestWords, 0, 5000, "Guest words");
     int(s.signupBonusWords, 0, 50000, "Signup bonus");
     int(s.maxWordsPerRequest, 50, 5000, "Max words per request");
-    int(s.dailySpendCapCents, 0, 10000, "Daily cap (cents)");
     const current = await ctx.db.query("settings").first();
     if (!current) throw new ConvexError("Settings missing");
     const changed = (Object.keys(s) as (keyof typeof s)[])
@@ -262,4 +302,14 @@ export const updateSettings = mutation({
     await ctx.db.patch(current._id, s);
     await logAction(ctx, admin.email, "Changed settings", changed.join(", "));
   },
+});
+
+export const logModelCheck = internalMutation({
+  args: { adminEmail: v.string(), detail: v.string() },
+  handler: async (ctx, { adminEmail, detail }) => logAction(ctx, adminEmail, "Tested the model", detail),
+});
+
+export const adminEmail = query({
+  args: {},
+  handler: async (ctx) => (await getAdmin(ctx))?.email ?? null,
 });
