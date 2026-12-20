@@ -67,6 +67,8 @@ const T = {
     guestStart: "Try 60 words free, no account needed.",
     left: (n: number) => `${n.toLocaleString()} words left`,
     perRequest: (n: number) => `Up to ${n.toLocaleString()} words at a time`,
+    more: ["Enter a ", "promo code", " or ", "subscribe", " for more words."],
+    admin: "Admin",
     tooLong: (n: number) => `Shorten your text to ${n.toLocaleString()} words or fewer.`,
     error: "The rewrite didn't finish. Try again in a moment.",
     howTitle: "How it works",
@@ -149,6 +151,8 @@ const T = {
     guestStart: "جرّب 60 كلمة مجاناً بدون حساب.",
     left: (n: number) => `تبقّى ${n.toLocaleString("ar")} كلمة`,
     perRequest: (n: number) => `حتى ${n.toLocaleString("ar")} كلمة في المرة`,
+    more: ["أدخل ", "رمزًا ترويجيًا", " أو ", "اشترك", " للحصول على كلمات أكثر."],
+    admin: "لوحة الإدارة",
     tooLong: (n: number) => `اختصر النص إلى ${n.toLocaleString("ar")} كلمة أو أقل.`,
     error: "لم تكتمل إعادة الصياغة. حاول مرة أخرى بعد قليل.",
     howTitle: "طريقة العمل",
@@ -342,6 +346,11 @@ export default function Home() {
                   <span className="hidden rounded-full bg-paper px-3 py-1 text-muted sm:inline">
                     {t.left(account.wordsLeft)}
                   </span>
+                )}
+                {account?.isAdmin && (
+                  <a href="/admin" className="font-semibold text-pencil hover:text-pencil-dark">
+                    {t.admin}
+                  </a>
                 )}
                 <button onClick={() => authClient.signOut()} className="text-muted hover:text-ink">
                   {t.signOut}
@@ -577,7 +586,29 @@ export default function Home() {
             {error ? (
               <span role="alert" className="font-semibold text-alert">{error}</span>
             ) : user ? (
-              account && <span>{t.left(account.wordsLeft)} · {t.perRequest(limit)}</span>
+              account && (
+                <span>
+                  {t.left(account.wordsLeft)} · {t.perRequest(limit)}
+                  {account.plan !== "pro" && (
+                    <>
+                      {" · "}
+                      {t.more[0]}
+                      <a
+                        href="#code"
+                        onClick={() => setTimeout(() => document.getElementById("code")?.focus({ preventScroll: true }), 400)}
+                        className="font-semibold text-pencil underline-offset-2 hover:underline"
+                      >
+                        {t.more[1]}
+                      </a>
+                      {t.more[2]}
+                      <a href="#pricing" className="font-semibold text-pencil underline-offset-2 hover:underline">
+                        {t.more[3]}
+                      </a>
+                      {t.more[4]}
+                    </>
+                  )}
+                </span>
+              )
             ) : (
               user === null && (
                 <span>

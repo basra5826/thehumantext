@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
+import type { Doc, Id } from "@/convex/_generated/dataModel";
 
 const box = { padding: 8, border: "1px solid #999", borderRadius: 8 } as const;
 const btn = { padding: "8px 14px", background: "#111", color: "#fff", borderRadius: 8 } as const;
@@ -22,6 +22,7 @@ export default function Admin() {
       <Codes />
       <Users />
       <Settings />
+      <Activity />
     </main>
   );
 }
@@ -96,7 +97,7 @@ function Codes() {
         </thead>
         <tbody>
           {codes?.map((c) => {
-            const expired = c.expiresAt < Date.now();
+            const expired = c.expired;
             return (
               <tr key={c._id} style={{ borderBottom: "1px solid #eee" }}>
                 <td><b>{c.code}</b></td>
@@ -135,8 +136,11 @@ function Users() {
   async function onAdd(id: Id<"accounts">) {
     const v = prompt("How many words to add? (use - to remove, e.g. -100)");
     if (!v) return;
+    const amount = Number(v);
+    if (!Number.isInteger(amount) || amount === 0) return setMsg("❌ Type a whole number, like 500 or -100");
+    if (!confirm(`${amount > 0 ? "Add" : "Remove"} ${Math.abs(amount)} words?`)) return;
     try {
-      await addWords({ accountId: id, amount: Number(v) });
+      await addWords({ accountId: id, amount });
       setMsg("✅ Updated");
     } catch (e) {
       setMsg(`❌ ${err(e)}`);
@@ -159,7 +163,7 @@ function Users() {
       <table style={{ width: "100%", marginTop: 12, borderCollapse: "collapse" }}>
         <thead>
           <tr style={{ textAlign: "left", borderBottom: "1px solid #ddd" }}>
-            <th>Email</th><th>Words</th><th>Plan</th><th>Role</th><th>Joined</th><th></th>
+            <th>Email</th><th>Words</th><th>Plan</th><th>Admin</th><th>Joined</th><th></th>
           </tr>
         </thead>
         <tbody>
@@ -168,13 +172,18 @@ function Users() {
               <td>{u.email} {u.banned && "🚫"}</td>
               <td>{u.wordsLeft}</td>
               <td>{u.plan}</td>
-              <td>{u.role}</td>
+              <td>{u.isAdmin ? "⭐ Admin" : ""}</td>
               <td>{new Date(u.createdAt).toLocaleDateString()}</td>
               <td style={{ display: "flex", gap: 6, padding: 4 }}>
                 <button onClick={() => onAdd(u._id)} style={box}>± Words</button>
-                <button onClick={() => onBan(u._id, !u.banned)} style={{ ...box, color: "crimson" }}>
-                  {u.banned ? "Unban" : "Ban"}
-                </button>
+                {!u.isAdmin && (
+                  <button
+                    onClick={() => (u.banned || confirm(`Ban ${u.email}?`)) && onBan(u._id, !u.banned)}
+                    style={{ ...box, color: "crimson" }}
+                  >
+                    {u.banned ? "Unban" : "Ban"}
+                  </button>
+                )}
               </td>
             </tr>
           ))}
@@ -186,25 +195,23 @@ function Users() {
 
 function Settings() {
   const s = useQuery(api.admin.getSettings);
+  if (!s) return null;
+  // Remount the form whenever the saved settings change, so it always starts from them.
+  return <SettingsForm key={JSON.stringify(s)} s={s} />;
+}
+
+function SettingsForm({ s }: { s: Doc<"settings"> }) {
   const update = useMutation(api.admin.updateSettings);
-  const [f, setF] = useState<Record<string, string | boolean>>({});
+  const [f, setF] = useState<Record<string, string | boolean>>({
+    guestWords: String(s.guestWords),
+    signupBonusWords: String(s.signupBonusWords),
+    maxWordsPerRequest: String(s.maxWordsPerRequest),
+    dailySpendCapCents: String(s.dailySpendCapCents),
+    humanizeEnabled: s.humanizeEnabled,
+    detectEnabled: s.detectEnabled,
+    citeEnabled: s.citeEnabled,
+  });
   const [msg, setMsg] = useState("");
-
-  useEffect(() => {
-    if (s) {
-      setF({
-        guestWords: String(s.guestWords),
-        signupBonusWords: String(s.signupBonusWords),
-        maxWordsPerRequest: String(s.maxWordsPerRequest),
-        dailySpendCapCents: String(s.dailySpendCapCents),
-        humanizeEnabled: s.humanizeEnabled,
-        detectEnabled: s.detectEnabled,
-        citeEnabled: s.citeEnabled,
-      });
-    }
-  }, [s]);
-
-  if (!s || !("guestWords" in f)) return null;
 
   async function onSave() {
     setMsg("");
@@ -248,6 +255,32 @@ function Settings() {
       {tog("citeEnabled", "Cite & Format on")}
       <button onClick={onSave} style={btn}>Save settings</button>
       {msg && <p>{msg}</p>}
+    </section>
+  );
+}
+
+function Activity() {
+  const rows = useQuery(api.admin.recentActions);
+  if (!rows) return null;
+  return (
+    <section style={{ marginBottom: 32 }}>
+      <h2 style={{ fontSize: 20, marginBottom: 12 }}>Recent admin actions</h2>
+      {rows.length === 0 ? (
+        <p style={{ color: "#666" }}>Nothing yet. Every change made here is listed, with who made it.</p>
+      ) : (
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r._id} style={{ borderBottom: "1px solid #eee" }}>
+                <td style={{ padding: 4, color: "#666", whiteSpace: "nowrap" }}>{new Date(r.createdAt).toLocaleString()}</td>
+                <td style={{ padding: 4 }}>{r.adminEmail}</td>
+                <td style={{ padding: 4 }}><b>{r.action}</b></td>
+                <td style={{ padding: 4 }}>{r.detail}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </section>
   );
 }

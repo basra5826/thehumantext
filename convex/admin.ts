@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query, internalMutation } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import type { QueryCtx, MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { authComponent } from "./auth";
@@ -13,16 +13,28 @@ const cents = (rows: Doc<"usageLog">[]) =>
     .filter((r) => r.engine !== "own")
     .reduce((s, r) => s + ((r.inputTokens * IN_PER_M + r.outputTokens * OUT_PER_M) / 1e6) * 100, 0);
 
+// Who is admin is decided only here on the server, from the ADMIN_EMAILS deployment
+// variable (comma separated). Set it with: npx convex env set ADMIN_EMAILS you@gmail.com
+// The browser can't change it, and the email must be verified by Google.
+export function isAdminEmail(email: string | null | undefined, verified: boolean) {
+  if (!email || !verified) return false;
+  const list = (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(email.trim().toLowerCase());
+}
+
 async function getAdmin(ctx: QueryCtx | MutationCtx) {
   try {
     const user = await authComponent.getAuthUser(ctx);
-    if (!user) return null;
+    if (!user || !isAdminEmail(user.email, user.emailVerified)) return null;
     const acc = await ctx.db
       .query("accounts")
       .withIndex("by_userId", (q) => q.eq("userId", String(user._id)))
       .unique();
-    if (!acc || acc.role !== "admin" || acc.banned) return null;
-    return acc;
+    if (!acc || acc.banned) return null;
+    return { ...acc, email: user.email };
   } catch {
     return null;
   }
@@ -34,29 +46,28 @@ async function requireAdmin(ctx: QueryCtx | MutationCtx) {
   return admin;
 }
 
+// Every admin change is written down, so you can see who did what and when.
+async function logAction(ctx: MutationCtx, adminEmail: string, action: string, detail: string) {
+  await ctx.db.insert("adminLog", { adminEmail, action, detail: detail.slice(0, 200), createdAt: Date.now() });
+}
+
 function int(n: number, min: number, max: number, name: string) {
   if (!Number.isInteger(n) || n < min || n > max) {
     throw new ConvexError(`${name} must be a whole number from ${min} to ${max}`);
   }
 }
 
-// Terminal only: npx convex run admin:makeAdmin '{"userId":"..."}'
-export const makeAdmin = internalMutation({
-  args: { userId: v.string() },
-  handler: async (ctx, { userId }) => {
-    const acc = await ctx.db
-      .query("accounts")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .unique();
-    if (!acc) return "No account with that userId";
-    await ctx.db.patch(acc._id, { role: "admin" });
-    return `Admin: ${acc.email ?? userId}`;
-  },
-});
-
 export const amIAdmin = query({
   args: {},
   handler: async (ctx) => (await getAdmin(ctx)) !== null,
+});
+
+export const recentActions = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    return await ctx.db.query("adminLog").withIndex("by_createdAt").order("desc").take(30);
+  },
 });
 
 // ---------- Dashboard ----------
@@ -95,7 +106,9 @@ export const listCodes = query({
   handler: async (ctx) => {
     await requireAdmin(ctx);
     const codes = await ctx.db.query("codes").order("desc").take(200);
+    const now = Date.now();
     return codes.map((c) => ({
+      expired: c.expiresAt < now,
       _id: c._id,
       code: c.code,
       bonusWords: c.bonusWords,
@@ -117,7 +130,7 @@ export const createCode = mutation({
     note: v.optional(v.string()),
   },
   handler: async (ctx, a) => {
-    await requireAdmin(ctx);
+    const admin = await requireAdmin(ctx);
     const clean = a.code.trim().toUpperCase();
     if (!/^[A-Z0-9_-]{3,32}$/.test(clean)) {
       throw new ConvexError("Code: 3–32 characters, letters, numbers, - or _ only");
@@ -140,22 +153,29 @@ export const createCode = mutation({
       note: a.note?.slice(0, 100),
       createdAt: Date.now(),
     });
+    await logAction(ctx, admin.email, "Created code", `${clean}: ${a.bonusWords} words, ${a.maxUses} uses, ${a.days} days`);
   },
 });
 
 export const setCodeActive = mutation({
   args: { codeId: v.id("codes"), active: v.boolean() },
   handler: async (ctx, { codeId, active }) => {
-    await requireAdmin(ctx);
+    const admin = await requireAdmin(ctx);
+    const code = await ctx.db.get(codeId);
+    if (!code) throw new ConvexError("Code not found");
     await ctx.db.patch(codeId, { active });
+    await logAction(ctx, admin.email, active ? "Turned code on" : "Turned code off", code.code);
   },
 });
 
 export const deleteCode = mutation({
   args: { codeId: v.id("codes") },
   handler: async (ctx, { codeId }) => {
-    await requireAdmin(ctx);
+    const admin = await requireAdmin(ctx);
+    const code = await ctx.db.get(codeId);
+    if (!code) throw new ConvexError("Code not found");
     await ctx.db.delete(codeId);
+    await logAction(ctx, admin.email, "Deleted code", code.code);
   },
 });
 
@@ -174,7 +194,7 @@ export const listUsers = query({
         email: a.email ?? "(no email)",
         wordsLeft: a.wordsLeft,
         plan: a.plan,
-        role: a.role,
+        isAdmin: isAdminEmail(a.email, true),
         banned: a.banned,
         createdAt: a.createdAt,
       }));
@@ -184,11 +204,14 @@ export const listUsers = query({
 export const addWords = mutation({
   args: { accountId: v.id("accounts"), amount: v.number() },
   handler: async (ctx, { accountId, amount }) => {
-    await requireAdmin(ctx);
+    const admin = await requireAdmin(ctx);
     int(amount, -100000, 100000, "Amount");
+    if (amount === 0) throw new ConvexError("Amount can't be 0");
     const acc = await ctx.db.get(accountId);
     if (!acc) throw new ConvexError("User not found");
-    await ctx.db.patch(accountId, { wordsLeft: Math.max(0, acc.wordsLeft + amount) });
+    const wordsLeft = Math.max(0, acc.wordsLeft + amount);
+    await ctx.db.patch(accountId, { wordsLeft });
+    await logAction(ctx, admin.email, amount > 0 ? "Added words" : "Removed words", `${Math.abs(amount)} for ${acc.email ?? accountId} (now ${wordsLeft})`);
   },
 });
 
@@ -197,7 +220,11 @@ export const setBanned = mutation({
   handler: async (ctx, { accountId, banned }) => {
     const admin = await requireAdmin(ctx);
     if (admin._id === accountId) throw new ConvexError("You can't ban yourself");
+    const acc = await ctx.db.get(accountId);
+    if (!acc) throw new ConvexError("User not found");
+    if (banned && isAdminEmail(acc.email, true)) throw new ConvexError("You can't ban an admin");
     await ctx.db.patch(accountId, { banned });
+    await logAction(ctx, admin.email, banned ? "Banned user" : "Unbanned user", acc.email ?? accountId);
   },
 });
 
@@ -221,13 +248,18 @@ export const updateSettings = mutation({
     dailySpendCapCents: v.number(),
   },
   handler: async (ctx, s) => {
-    await requireAdmin(ctx);
+    const admin = await requireAdmin(ctx);
     int(s.guestWords, 0, 5000, "Guest words");
     int(s.signupBonusWords, 0, 50000, "Signup bonus");
     int(s.maxWordsPerRequest, 50, 5000, "Max words per request");
     int(s.dailySpendCapCents, 0, 10000, "Daily cap (cents)");
     const current = await ctx.db.query("settings").first();
     if (!current) throw new ConvexError("Settings missing");
+    const changed = (Object.keys(s) as (keyof typeof s)[])
+      .filter((k) => current[k] !== s[k])
+      .map((k) => `${k}: ${current[k]} → ${s[k]}`);
+    if (changed.length === 0) return;
     await ctx.db.patch(current._id, s);
+    await logAction(ctx, admin.email, "Changed settings", changed.join(", "));
   },
 });

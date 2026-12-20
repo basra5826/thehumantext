@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { QueryCtx, MutationCtx } from "./_generated/server";
 import { authComponent } from "./auth";
+import { isAdminEmail } from "./admin";
 
 async function getAuthUser(ctx: QueryCtx | MutationCtx) {
   try {
@@ -22,8 +23,13 @@ export const ensureAccount = mutation({
       .query("accounts")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
+    // Shown in the admin list only; access itself is checked in admin.ts on every call.
+    const role = isAdminEmail(user.email, user.emailVerified) ? "admin" : "user";
     if (existing) {
-      if (!existing.email && user.email) await ctx.db.patch(existing._id, { email: user.email });
+      const patch: { email?: string; role?: "admin" | "user" } = {};
+      if (!existing.email && user.email) patch.email = user.email;
+      if (existing.role !== role) patch.role = role;
+      if (Object.keys(patch).length) await ctx.db.patch(existing._id, patch);
       return;
     }
 
@@ -35,7 +41,7 @@ export const ensureAccount = mutation({
       email: user.email ?? undefined,
       wordsLeft: startWords,
       plan: "free",
-      role: "user",
+      role,
       banned: false,
       createdAt: Date.now(),
     });
@@ -52,7 +58,7 @@ export const myAccount = query({
       .withIndex("by_userId", (q) => q.eq("userId", String(user._id)))
       .unique();
     if (!account) return null;
-    return { wordsLeft: account.wordsLeft, plan: account.plan };
+    return { wordsLeft: account.wordsLeft, plan: account.plan, isAdmin: isAdminEmail(user.email, user.emailVerified) };
   },
 });
 

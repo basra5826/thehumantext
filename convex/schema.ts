@@ -18,6 +18,13 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_stripeCustomerId", ["stripeCustomerId"]),
 
+  adminLog: defineTable({
+    adminEmail: v.string(),
+    action: v.string(),
+    detail: v.string(),
+    createdAt: v.number(),
+  }).index("by_createdAt", ["createdAt"]),
+
   guests: defineTable({
     guestKey: v.string(),
     ipHash: v.string(),
