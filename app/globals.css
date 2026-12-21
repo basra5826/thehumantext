@@ -55,6 +55,20 @@ body {
   -webkit-box-decoration-break: clone;
 }
 
+/* Privacy and Terms pages */
+.legal ul {
+  list-style: disc;
+  padding-inline-start: 1.25rem;
+}
+.legal li + li {
+  margin-top: 0.4rem;
+}
+.legal a {
+  color: var(--pencil);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* Hover or focus a changed phrase to see what it replaced */
 .changed[data-was] {
   position: relative;

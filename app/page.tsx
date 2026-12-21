@@ -102,6 +102,9 @@ const T = {
     ],
     footer: "The Human Text",
     privacy: "We store word counts, never your text.",
+    privacyLink: "Privacy",
+    termsLink: "Terms",
+    contact: "Contact",
     beta: "Beta",
   },
   ar: {
@@ -184,6 +187,9 @@ const T = {
       ["هل يغيّر الحقائق؟", "النموذج مدرَّب على الحفاظ على الأسماء والأرقام والمراجع، وبعد كل عملية نتحقق منها وننبهك إلى أي اختلاف."],
       ["هل يمكنني الإلغاء؟", "نعم، في أي وقت من «إدارة الاشتراك». التجربة 1.99$ مرة واحدة، وإن لم تلغِها خلال 3 أيام تتحول إلى الاحترافية بـ 9.99$ شهرياً."],
     ],
+    privacyLink: "الخصوصية",
+    termsLink: "الشروط",
+    contact: "تواصل معنا",
     footer: "النص البشري",
     privacy: "نحفظ عدد الكلمات فقط، ولا نحفظ نصك أبداً.",
     beta: "تجريبي",
@@ -775,7 +781,12 @@ export default function Home() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-5 py-8 text-sm text-muted">
           <span className="font-semibold text-ink">{t.footer}</span>
           <span>{t.privacy}</span>
-          <Link href="/developers" className="ms-auto hover:text-ink">{t.nav.api}</Link>
+          <span className="ms-auto flex flex-wrap gap-x-6 gap-y-2">
+            <Link href="/developers" className="hover:text-ink">{t.nav.api}</Link>
+            <Link href="/privacy" className="hover:text-ink">{t.privacyLink}</Link>
+            <Link href="/terms" className="hover:text-ink">{t.termsLink}</Link>
+            <a href="mailto:info@aayhtech.com" className="hover:text-ink">{t.contact}</a>
+          </span>
         </div>
       </footer>
     </div>
