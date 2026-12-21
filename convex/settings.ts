@@ -1,4 +1,4 @@
-import { internalMutation } from "./_generated/server";
+import { internalMutation, query } from "./_generated/server";
 
 // Run once: npx convex run settings:seed
 export const seed = internalMutation({
@@ -16,5 +16,18 @@ export const seed = internalMutation({
       dailySpendCapCents: 300,
     });
     return "Settings created";
+  },
+});
+
+// Public: the word limits shown on the home page and pricing box.
+export const limits = query({
+  args: {},
+  handler: async (ctx) => {
+    const s = await ctx.db.query("settings").first();
+    return {
+      guestWords: s?.guestWords ?? 60,
+      signupBonusWords: s?.signupBonusWords ?? 90,
+      maxWordsPerRequest: s?.maxWordsPerRequest ?? 1000,
+    };
   },
 });

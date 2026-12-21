@@ -63,8 +63,9 @@ const T = {
     factsMiss: (m: string[]) => `Check these, they may have changed: ${m.join(", ")}`,
     noFacts: "No names or numbers to check",
     changedPct: (p: number) => `${p}% of words changed`,
-    guestLeft: (n: number) => `${n} free words left. Sign in for 90 more.`,
-    guestStart: "Try 60 words free, no account needed.",
+    guestLeft: (n: number, bonus: number) => `${n} free words left. Sign in for ${bonus.toLocaleString()} more.`,
+    guestStart: (g: number) => `Try ${g.toLocaleString()} words free, no account needed.`,
+    freeLines: (g: number, b: number, m: number) => [`${g.toLocaleString()} words without an account`, `${b.toLocaleString()} more when you sign in`, `Up to ${m.toLocaleString()} words at a time`],
     left: (n: number) => `${n.toLocaleString()} words left`,
     perRequest: (n: number) => `Up to ${n.toLocaleString()} words at a time`,
     more: ["Enter a ", "promo code", " or ", "subscribe", " for more words."],
@@ -150,8 +151,9 @@ const T = {
     factsMiss: (m: string[]) => `راجع هذه، ربما تغيّرت: ${m.join("، ")}`,
     noFacts: "لا توجد أسماء أو أرقام للتحقق منها",
     changedPct: (p: number) => `تغيّرت ${p}% من الكلمات`,
-    guestLeft: (n: number) => `تبقّى لك ${n} كلمة مجانية. سجّل الدخول لتحصل على 90 كلمة إضافية.`,
-    guestStart: "جرّب 60 كلمة مجاناً بدون حساب.",
+    guestLeft: (n: number, bonus: number) => `تبقّى لك ${n} كلمة مجانية. سجّل الدخول لتحصل على ${bonus.toLocaleString()} كلمة إضافية.`,
+    guestStart: (g: number) => `جرّب ${g.toLocaleString()} كلمة مجاناً بدون حساب.`,
+    freeLines: (g: number, b: number, m: number) => [`${g.toLocaleString()} كلمة بدون حساب`, `${b.toLocaleString()} كلمة إضافية عند تسجيل الدخول`, `حتى ${m.toLocaleString()} كلمة في المرة`],
     left: (n: number) => `تبقّى ${n.toLocaleString("ar")} كلمة`,
     perRequest: (n: number) => `حتى ${n.toLocaleString("ar")} كلمة في المرة`,
     more: ["أدخل ", "رمزًا ترويجيًا", " أو ", "اشترك", " للحصول على كلمات أكثر."],
@@ -202,6 +204,7 @@ const PAID_LIMIT = 3000;
 export default function Home() {
   const user = useQuery(api.auth.getCurrentUser);
   const account = useQuery(api.accounts.myAccount);
+  const lim = useQuery(api.settings.limits) ?? { guestWords: 60, signupBonusWords: 90, maxWordsPerRequest: 1000 };
   const ensureAccount = useMutation(api.accounts.ensureAccount);
   const redeemCode = useMutation(api.accounts.redeemCode);
   const humanize = useAction(api.humanize.humanize);
@@ -618,7 +621,7 @@ export default function Home() {
             ) : (
               user === null && (
                 <span>
-                  {guestLeft !== null ? t.guestLeft(guestLeft) : t.guestStart}{" "}
+                  {guestLeft !== null ? t.guestLeft(guestLeft, lim.signupBonusWords) : t.guestStart(lim.guestWords)}{" "}
                   <button onClick={signIn} className="font-semibold text-pencil underline-offset-2 hover:underline">
                     {t.signIn}
                   </button>
@@ -669,7 +672,7 @@ export default function Home() {
                       {p.per && <span className={featured ? "text-white/70" : "text-muted"}>{p.per}</span>}
                     </p>
                     <ul className={`mt-5 flex-1 space-y-2 text-[15px] ${featured ? "text-white/85" : "text-muted"}`}>
-                      {p.lines.map((l) => (
+                      {(key === "free" ? t.freeLines(lim.guestWords, lim.signupBonusWords, lim.maxWordsPerRequest) : p.lines).map((l) => (
                         <li key={l} className="flex gap-2">
                           <Check className={featured ? "mt-1 text-mark" : "mt-1 text-kept"} />
                           <span>{l}</span>
