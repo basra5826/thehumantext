@@ -9,6 +9,7 @@ import { authClient } from "@/lib/auth-client";
 import { Billing, CheckoutNotice } from "./Billing";
 import { checkFacts, countWords, markChanges, sentenceRhythm } from "@/lib/textCheck";
 import { Wordmark } from "./Wordmark";
+import { FAQ_EN } from "@/lib/faq";
 
 type Lang = "en" | "ar";
 type Mode = "standard" | "formal" | "academic" | "simple" | "casual";
@@ -22,7 +23,7 @@ const T = {
     signIn: "Sign in with Google",
     signOut: "Sign out",
     headline: "Make AI drafts read like a person wrote them.",
-    sub: "Paste your text and get it back in natural, varied sentences. Your meaning, names, numbers and citations stay put, and every changed word is highlighted so you can check it.",
+    sub: "A free AI humanizer. Paste your AI text and get it back in natural, varied sentences. Your meaning, names, numbers and citations stay put, and every changed word is highlighted so you can check it.",
     modes: { standard: "Standard", formal: "Formal", academic: "Academic", simple: "Simple", casual: "Casual" },
     modeHelp: {
       standard: "Our best all-round rewrite",
@@ -94,13 +95,7 @@ const T = {
     apiSub: "The same model is available over a simple HTTPS API. Create a key, send text, get the rewrite back. Words come from the same balance as the website.",
     apiCta: "Read the API docs",
     faqTitle: "Questions",
-    faq: [
-      ["Will the result pass AI detectors?", "No tool can honestly promise that. Detectors often disagree with each other and change over time. We test every new version of our model against public detectors and only release versions that score better than the last, but we don't guarantee any detector's result."],
-      ["Is my text stored?", "No. We keep a count of words used for billing, never the text itself. Your text goes only to our own model and is not used for training."],
-      ["What languages work?", "English is fully supported. Arabic is in beta: switch the site to Arabic to use it."],
-      ["Does it change my facts?", "It's trained to keep every name, number and citation. After each rewrite we check those against your original and flag anything that looks different, so you can fix it."],
-      ["Can I cancel?", "Yes, anytime from Manage or cancel. The trial is a one-time $1.99; if you don't cancel within 3 days it becomes Pro at $9.99 a month."],
-    ],
+    faq: FAQ_EN,
     footer: "The Human Text",
     privacy: "We store word counts, never your text.",
     privacyLink: "Privacy",
@@ -114,7 +109,7 @@ const T = {
     signIn: "تسجيل الدخول عبر Google",
     signOut: "تسجيل الخروج",
     headline: "اجعل نصوص الذكاء الاصطناعي تبدو كأن إنساناً كتبها.",
-    sub: "الصق نصك واستلمه بجمل طبيعية ومتنوعة. يبقى المعنى والأسماء والأرقام والمراجع كما هي، وتظهر كل كلمة تغيّرت بلون مميز لتراجعها.",
+    sub: "أداة مجانية لأنسنة نصوص الذكاء الاصطناعي. الصق نصك واستلمه بجمل طبيعية ومتنوعة. يبقى المعنى والأسماء والأرقام والمراجع كما هي، وتظهر كل كلمة تغيّرت بلون مميز لتراجعها.",
     modes: { standard: "عادي", formal: "رسمي", academic: "أكاديمي", simple: "بسيط", casual: "ودّي" },
     modeHelp: {
       standard: "أفضل إعادة صياغة عامة",
@@ -183,6 +178,8 @@ const T = {
     apiCta: "اقرأ توثيق الواجهة",
     faqTitle: "أسئلة شائعة",
     faq: [
+      ["ما هي أداة أنسنة النصوص؟", "أداة تعيد صياغة النصوص المكتوبة بـ ChatGPT أو Claude أو Gemini أو غيرها لتبدو كأن إنساناً كتبها: جمل متنوعة الطول، وكلمات طبيعية، وأسلوب أقل جموداً. يقوم «النص البشري» بذلك بنموذجه الخاص ويحافظ على المعنى والأسماء والأرقام."],
+      ["هل «النص البشري» مجاني؟", "نعم. يمكنك أنسنة النصوص مجاناً بدون حساب، وتحصل على كلمات مجانية إضافية عند تسجيل الدخول بحساب Google. التجربة والخطة الاحترافية لمن يحتاج كلمات أكثر."],
       ["هل ستتجاوز النتيجة أدوات كشف الذكاء الاصطناعي؟", "لا يمكن لأي أداة أن تعد بذلك بصدق. أدوات الكشف تختلف فيما بينها وتتغير باستمرار. نختبر كل إصدار جديد من نموذجنا ولا نطلق إلا الإصدارات الأفضل من سابقتها، لكننا لا نضمن نتيجة أي أداة كشف."],
       ["هل يتم حفظ نصي؟", "لا. نحفظ عدد الكلمات المستخدمة للفوترة فقط، ولا نحفظ النص نفسه، ولا نستخدمه في التدريب."],
       ["ما اللغات المدعومة؟", "الإنجليزية مدعومة بالكامل. العربية في مرحلة تجريبية."],
