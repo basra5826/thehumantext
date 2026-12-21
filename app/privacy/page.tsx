@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { CONTACT_EMAIL, H2, LegalPage } from "../LegalPage";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy · The Human Text",
+  title: "Privacy Policy",
   description: "What The Human Text collects, what it never stores, and how to delete your data.",
 };
 

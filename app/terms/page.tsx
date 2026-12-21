@@ -3,7 +3,7 @@ import Link from "next/link";
 import { CONTACT_EMAIL, H2, LegalPage } from "../LegalPage";
 
 export const metadata: Metadata = {
-  title: "Terms of Service · The Human Text",
+  title: "Terms of Service",
   description: "The rules for using The Human Text website and API, plans, billing and cancellation.",
 };
 
