@@ -219,6 +219,7 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [code, setCode] = useState("");
   const [codeMsg, setCodeMsg] = useState("");
+  const [codeFrom, setCodeFrom] = useState<"inline" | "pricing">("pricing");
   const isMac = useSyncExternalStore(
     () => () => {},
     () => /Mac|iPhone|iPad/.test(navigator.userAgent),
@@ -304,7 +305,8 @@ export default function Home() {
     }
   }
 
-  async function onRedeem() {
+  async function onRedeem(from: "inline" | "pricing") {
+    setCodeFrom(from);
     setCodeMsg("");
     try {
       const res = await redeemCode({ code });
@@ -380,16 +382,18 @@ export default function Home() {
         {/* Hero + tool */}
         <section className="mx-auto max-w-6xl px-5 pt-10 pb-16 md:pt-14">
           <h1
-            className={`max-w-3xl text-balance text-ink ${
-              ar ? "text-[34px] leading-[1.4] md:text-[44px]" : "font-serif text-[38px] leading-[1.08] tracking-[-0.01em] md:text-[54px]"
+            className={`mx-auto text-balance text-center text-ink ${
+              ar
+                ? "text-[34px] leading-[1.4] md:text-[44px]"
+                : "font-serif text-[36px] leading-[1.08] tracking-[-0.01em] md:text-[46px] lg:text-[54px]"
             }`}
           >
             {t.headline}
           </h1>
-          <p className="mt-4 max-w-2xl text-[17px] text-muted">{t.sub}</p>
+          <p className="mx-auto mt-4 max-w-5xl text-pretty text-center text-[17px] leading-relaxed text-muted">{t.sub}</p>
 
           {/* Mode picker (Arabic has a single beta mode) */}
-          <div className="mt-8 flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Mode">
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-2" role="radiogroup" aria-label="Mode">
             {ar ? (
               <span className="inline-flex items-center gap-2 rounded-md border border-ink bg-sheet px-3 py-1.5 text-sm font-semibold">
                 العربية <span className="rounded bg-mark px-1.5 text-xs text-ink">{t.beta}</span>
@@ -593,24 +597,53 @@ export default function Home() {
               <span role="alert" className="font-semibold text-alert">{error}</span>
             ) : user ? (
               account && (
-                <span>
-                  {t.left(account.wordsLeft)} · {t.perRequest(limit)}
+                <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
+                  <span>
+                    {t.left(account.wordsLeft)} · {t.perRequest(limit)}
+                  </span>
                   {account.plan !== "pro" && (
                     <>
-                      {" · "}
-                      {t.more[0]}
-                      <a
-                        href="#code"
-                        onClick={() => setTimeout(() => document.getElementById("code")?.focus({ preventScroll: true }), 400)}
-                        className="font-semibold text-pencil underline-offset-2 hover:underline"
+                      <span aria-hidden="true">·</span>
+                      <form
+                        className="inline-flex items-center gap-1.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (code.trim()) onRedeem("inline");
+                        }}
                       >
-                        {t.more[1]}
-                      </a>
-                      {t.more[2]}
-                      <a href="#pricing" className="font-semibold text-pencil underline-offset-2 hover:underline">
-                        {t.more[3]}
-                      </a>
-                      {t.more[4]}
+                        <label htmlFor="code-inline">
+                          {t.more[0]}
+                          {t.more[1]}
+                        </label>
+                        <input
+                          id="code-inline"
+                          value={code}
+                          onChange={(e) => setCode(e.target.value)}
+                          placeholder="CODE"
+                          autoComplete="off"
+                          spellCheck={false}
+                          dir="ltr"
+                          className="h-7 w-28 rounded-md border border-rule bg-sheet px-2 text-sm uppercase text-ink outline-none placeholder:text-muted/60 focus:border-ink"
+                        />
+                        <button
+                          disabled={!code.trim()}
+                          className="h-7 rounded-md border border-rule bg-sheet px-2.5 font-semibold text-ink hover:border-ink disabled:text-muted disabled:hover:border-rule"
+                        >
+                          {t.codeApply}
+                        </button>
+                      </form>
+                      <span>
+                        {t.more[2].trim()}{" "}
+                        <a href="#pricing" className="font-semibold text-pencil underline-offset-2 hover:underline">
+                          {t.more[3]}
+                        </a>
+                        {t.more[4]}
+                      </span>
+                      {codeMsg && codeFrom === "inline" && (
+                        <span role="status" className="font-semibold text-ink">
+                          {codeMsg}
+                        </span>
+                      )}
                     </>
                   )}
                 </span>
@@ -709,7 +742,7 @@ export default function Home() {
                 className="mt-6 flex flex-wrap items-center gap-2 text-sm"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (code.trim()) onRedeem();
+                  if (code.trim()) onRedeem("pricing");
                 }}
               >
                 <label htmlFor="code" className="text-muted">{t.codeLabel}</label>
@@ -723,7 +756,7 @@ export default function Home() {
                 <button className="rounded-md border border-rule bg-sheet px-3 py-1.5 font-semibold hover:border-ink">
                   {t.codeApply}
                 </button>
-                {codeMsg && <span role="status">{codeMsg}</span>}
+                {codeMsg && codeFrom === "pricing" && <span role="status">{codeMsg}</span>}
               </form>
             )}
           </div>
